@@ -27,7 +27,7 @@ const NAV_ITEMS = [
   { to: "/documents", label: "Document Library", icon: FileText },
   { to: "/upload", label: "Upload Documents", icon: Upload },
   { to: "/ingestion", label: "Ingestion Status", icon: Activity },
-  { to: "/contributors", label: "Course Contributors", icon: UserCheck, phase: "Phase 5" },
+  { to: "/contributors", label: "Course Contributors", icon: UserCheck },
   { to: "/students", label: "Student Management", icon: Users, adminOnly: true },
   { to: "/mcp", label: "MCP Configuration", icon: PlugZap },
   { to: "/settings", label: "System Settings", icon: Settings, adminOnly: true },
@@ -71,11 +71,6 @@ export function AppShell() {
                   <Icon className="h-4 w-4 shrink-0" />
                   <span>{item.label}</span>
                 </span>
-                {item.phase && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground">
-                    {item.phase}
-                  </span>
-                )}
               </NavLink>
             );
           })}

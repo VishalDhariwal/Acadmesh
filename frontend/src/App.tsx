@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/app/auth-context";
 import { AppShell } from "@/components/layout/AppShell";
 import { AcademicStructurePage } from "@/pages/AcademicStructurePage";
+import { CourseContributorsPage } from "@/pages/CourseContributorsPage";
 import { CourseDetailPage } from "@/pages/CourseDetailPage";
 import { CoursesPage } from "@/pages/CoursesPage";
 import { DashboardPage } from "@/pages/DashboardPage";
@@ -11,7 +12,6 @@ import { HierarchyPage } from "@/pages/HierarchyPage";
 import { IngestionStatusPage } from "@/pages/IngestionStatusPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { MCPConfigPage } from "@/pages/MCPConfigPage";
-import { PhasePlaceholderPage } from "@/pages/PhasePlaceholderPage";
 import { RegisterPage } from "@/pages/RegisterPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { StudentsPage } from "@/pages/StudentsPage";
@@ -57,16 +57,7 @@ export function AppRoutes() {
         <Route path="/documents" element={<DocumentLibraryPage />} />
         <Route path="/upload" element={<UploadDocumentsPage />} />
         <Route path="/ingestion" element={<IngestionStatusPage />} />
-        <Route
-          path="/contributors"
-          element={
-            <PhasePlaceholderPage
-              title="Course Contributors"
-              phase="Phase 5"
-              description="Manage course-level contributor uploaders, editors, maintainers, and verification approvals."
-            />
-          }
-        />
+        <Route path="/contributors" element={<CourseContributorsPage />} />
         <Route
           path="/students"
           element={

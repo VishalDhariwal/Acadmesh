@@ -175,10 +175,28 @@ async def upload_course_document(
     attribution_author: str | None = None,
     attribution_source: str | None = None,
     license_type: str | None = None,
+    visibility: str = "shared_course",
+    permission_confirmed: bool = True,
     ip_address: str | None = None,
 ) -> DocumentUploadResponse:
     """Stage 1: Validate upload, detect duplicates, store file via StorageBackend, enqueue job."""
     course, auto_approve = await _ensure_upload_permission(db, course_id, user)
+
+    if visibility not in {"shared_course", "private_personal"}:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "INVALID_VISIBILITY", "message": "Invalid document visibility"},
+        )
+    if visibility == "shared_course" and not permission_confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "PERMISSION_CONFIRMATION_REQUIRED",
+                "message": "Sharing course material requires confirming permission to share",
+            },
+        )
+    # Never auto-publish private personal uploads
+    effective_auto_approve = auto_approve and visibility == "shared_course"
 
     if unit_id is not None:
         unit = await db.get(CourseUnit, unit_id)
@@ -237,10 +255,10 @@ async def upload_course_document(
         attribution_author=attribution_author,
         attribution_source=attribution_source,
         license_type=license_type,
-        visibility="shared_course",
-        verification_status="approved" if auto_approve else "pending_review",
-        verified_by=user.id if auto_approve else None,
-        verified_at=datetime.now(UTC) if auto_approve else None,
+        visibility=visibility,
+        verification_status="approved" if effective_auto_approve else "pending_review",
+        verified_by=user.id if effective_auto_approve else None,
+        verified_at=datetime.now(UTC) if effective_auto_approve else None,
         storage_backend=storage.backend_name,
         storage_key="",
     )
@@ -302,6 +320,22 @@ async def upload_course_document(
     )
 
 
+async def _can_view_unverified_course_docs(
+    db: AsyncSession, course_id: UUID, user: CurrentUser
+) -> bool:
+    if user.is_admin:
+        return True
+    if user.has_any_role("contributor"):
+        contrib = await db.scalar(
+            select(CourseContributor).where(
+                CourseContributor.course_id == course_id,
+                CourseContributor.user_id == user.id,
+            )
+        )
+        return contrib is not None
+    return False
+
+
 async def list_course_documents(
     db: AsyncSession,
     *,
@@ -311,8 +345,13 @@ async def list_course_documents(
     verification_status: str | None = None,
 ) -> list[DocumentRead]:
     await _ensure_course_read_access(db, course_id, user)
-    stmt = select(Document).where(Document.course_id == course_id, Document.is_deleted.is_(False))
-    if not user.is_admin and not user.has_any_role("contributor"):
+    can_view_unverified = await _can_view_unverified_course_docs(db, course_id, user)
+    stmt = select(Document).where(
+        Document.course_id == course_id,
+        Document.is_deleted.is_(False),
+        (Document.visibility == "shared_course") | (Document.uploaded_by == user.id),
+    )
+    if not can_view_unverified:
         stmt = stmt.where(
             Document.verification_status == "approved",
             Document.visibility == "shared_course",
@@ -334,10 +373,12 @@ async def get_document_detail(
     if doc is None or doc.is_deleted:
         raise _not_found("Document")
     await _ensure_course_read_access(db, doc.course_id, user)
+    if doc.visibility == "private_personal" and doc.uploaded_by != user.id:
+        raise _not_found("Document")
     if (
-        not user.is_admin
-        and not user.has_any_role("contributor")
-        and doc.verification_status != "approved"
+        doc.verification_status != "approved"
+        and doc.uploaded_by != user.id
+        and not await _can_view_unverified_course_docs(db, doc.course_id, user)
     ):
         raise _not_found("Document")
 
@@ -376,10 +417,12 @@ async def download_document_bytes(
     if doc is None or doc.is_deleted:
         raise _not_found("Document")
     await _ensure_course_read_access(db, doc.course_id, user)
+    if doc.visibility == "private_personal" and doc.uploaded_by != user.id:
+        raise _not_found("Document")
     if (
-        not user.is_admin
-        and not user.has_any_role("contributor")
-        and doc.verification_status != "approved"
+        doc.verification_status != "approved"
+        and doc.uploaded_by != user.id
+        and not await _can_view_unverified_course_docs(db, doc.course_id, user)
     ):
         raise _not_found("Document")
 
@@ -417,6 +460,16 @@ async def update_document_metadata(
     can_verify = await _ensure_doc_manage_permission(db, doc, user)
 
     if payload.verification_status is not None:
+        if doc.visibility == "private_personal" and payload.verification_status == "approved":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail={
+                    "code": "PRIVATE_DOCUMENT_NOT_PUBLISHABLE",
+                    "message": (
+                        "Personal private uploads cannot be auto-published to shared courses"
+                    ),
+                },
+            )
         if not can_verify:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

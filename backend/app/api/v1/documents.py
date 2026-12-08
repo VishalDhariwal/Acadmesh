@@ -39,6 +39,8 @@ async def upload_document(
     attribution_author: str | None = Form(default=None),
     attribution_source: str | None = Form(default=None),
     license_type: str | None = Form(default=None),
+    visibility: str = Form(default="shared_course"),
+    permission_confirmed: bool = Form(default=True),
     current_user: CurrentUser = Depends(require_roles("super_admin", "admin", "contributor")),
     db: AsyncSession = Depends(get_db),
 ) -> DocumentUploadResponse:
@@ -56,6 +58,8 @@ async def upload_document(
         attribution_author=attribution_author,
         attribution_source=attribution_source,
         license_type=license_type,
+        visibility=visibility,
+        permission_confirmed=permission_confirmed,
         ip_address=get_client_ip(request),
     )
 

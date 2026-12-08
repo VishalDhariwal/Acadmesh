@@ -236,6 +236,19 @@ export function CoursesPage() {
                   <span>{course.unit_count} units</span>
                   <span>{course.topic_count} topics</span>
                   <span>{course.document_count} docs</span>
+                  {course.access_policy === "enrollment_required" && !course.is_enrolled && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={async (e) => {
+                        e.preventDefault();
+                        await api.enrollCourse(course.id);
+                        await loadData(search);
+                      }}
+                    >
+                      Enroll
+                    </Button>
+                  )}
                 </CardContent>
               </Card>
             </Link>

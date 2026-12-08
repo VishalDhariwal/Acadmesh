@@ -5,6 +5,7 @@ import { api } from "@/api/client";
 import { AuthProvider } from "@/app/auth-context";
 import { AppRoutes } from "@/App";
 import { CourseHierarchyEditor } from "@/components/academic/CourseHierarchyEditor";
+import { CourseContributorsPage } from "@/pages/CourseContributorsPage";
 import { IngestionStatusPage } from "@/pages/IngestionStatusPage";
 import { MCPConfigPage } from "@/pages/MCPConfigPage";
 import { UploadDocumentsPage } from "@/pages/UploadDocumentsPage";
@@ -223,5 +224,65 @@ describe("StudyOS Frontend Phase 1", () => {
     await waitFor(() => {
       expect(screen.getByText(/^stu_live_test_secret_12345$/i)).toBeInTheDocument();
     });
+  });
+
+  it("renders CourseContributorsPage verification queue and contributors", async () => {
+    vi.spyOn(api, "listCourses").mockResolvedValue([
+      {
+        id: "c1",
+        university_id: "u1",
+        program_id: null,
+        semester_id: null,
+        program_name: "B.Tech CSE",
+        semester_label: "Semester 5",
+        code: "CS301",
+        title: "Automata Theory",
+        slug: "cs301-automata-theory",
+        description: null,
+        access_policy: "university_open",
+        is_published: true,
+        active_version_id: null,
+        unit_count: 1,
+        topic_count: 1,
+        document_count: 1,
+        is_enrolled: false,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    vi.spyOn(api, "listVerificationQueue").mockResolvedValue([
+      {
+        document_id: "d1",
+        course_id: "c1",
+        course_code: "CS301",
+        course_title: "Automata Theory",
+        title: "Pending TA Slides",
+        original_filename: "ta.pptx",
+        content_type: "professor_ppt",
+        attribution_author: "Prof. Sharma",
+        attribution_source: null,
+        license_type: "Fair Use",
+        uploader_name: "TA",
+        uploader_email: "ta@bennett.edu.in",
+        verification_status: "pending_review",
+        latest_job_status: "completed",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    vi.spyOn(api, "listContributors").mockResolvedValue([]);
+    vi.spyOn(api, "listCourseVersions").mockResolvedValue([]);
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <CourseContributorsPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Pending TA Slides/i)).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: /Approve/i })).toBeInTheDocument();
   });
 });

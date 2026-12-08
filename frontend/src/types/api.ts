@@ -374,3 +374,59 @@ export interface MCPTokenCreateResponse {
   token: MCPTokenItem;
   raw_token: string;
 }
+
+export interface CourseContributor {
+  id: string;
+  course_id: string;
+  user_id: string;
+  full_name: string;
+  email: string;
+  permission_level: "uploader" | "editor" | "maintainer";
+  created_at: string;
+}
+
+export interface CourseVersion {
+  id: string;
+  course_id: string;
+  version_number: number;
+  label: string;
+  status: string;
+  changelog: string | null;
+  published_by: string | null;
+  published_at: string | null;
+  created_at: string;
+}
+
+export interface VerificationQueueItem {
+  document_id: string;
+  course_id: string;
+  course_code: string;
+  course_title: string;
+  title: string;
+  original_filename: string;
+  content_type: string;
+  attribution_author: string | null;
+  attribution_source: string | null;
+  license_type: string | null;
+  uploader_name: string | null;
+  uploader_email: string | null;
+  verification_status: string;
+  latest_job_status: string | null;
+  created_at: string;
+}
+
+export interface DocumentReport {
+  id: string;
+  document_id: string;
+  document_title: string;
+  course_id: string;
+  course_code: string;
+  reported_by: string | null;
+  reporter_email: string | null;
+  reason: string;
+  details: string | null;
+  status: string;
+  resolution_note: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}

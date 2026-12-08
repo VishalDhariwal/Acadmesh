@@ -2,13 +2,16 @@ import type {
   AcademicProgram,
   AcademicYear,
   Course,
+  CourseContributor,
   CourseDetail,
   CourseUnit,
+  CourseVersion,
   DashboardSummary,
   DocumentChunk,
   DocumentContentType,
   DocumentDetail,
   DocumentItem,
+  DocumentReport,
   DocumentUploadResponse,
   MCPTokenCreateResponse,
   MCPTokenItem,
@@ -23,6 +26,7 @@ import type {
   TopicPrerequisite,
   University,
   User,
+  VerificationQueueItem,
 } from "@/types/api";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api/v1";
@@ -382,4 +386,54 @@ export const api = {
     }),
   revokeMcpToken: (tokenId: string) =>
     request<{ message: string }>(`/mcp-tokens/${tokenId}`, { method: "DELETE" }),
+
+  // Shared Library, Contributors, Versions & Reports
+  enrollCourse: (courseId: string) =>
+    request<{ message: string }>(`/courses/${courseId}/enroll`, { method: "POST" }),
+  listContributors: (courseId: string) =>
+    request<CourseContributor[]>(`/courses/${courseId}/contributors`),
+  addContributor: (
+    courseId: string,
+    payload: { email: string; permission_level: "uploader" | "editor" | "maintainer" },
+  ) =>
+    request<CourseContributor>(`/courses/${courseId}/contributors`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  removeContributor: (courseId: string, userId: string) =>
+    request<{ message: string }>(`/courses/${courseId}/contributors/${userId}`, {
+      method: "DELETE",
+    }),
+  listCourseVersions: (courseId: string) =>
+    request<CourseVersion[]>(`/courses/${courseId}/versions`),
+  createCourseVersion: (
+    courseId: string,
+    payload: { label: string; changelog?: string; publish_now: boolean },
+  ) =>
+    request<CourseVersion>(`/courses/${courseId}/versions`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  publishCourseVersion: (courseId: string, versionId: string) =>
+    request<CourseVersion>(`/courses/${courseId}/versions/${versionId}/publish`, {
+      method: "POST",
+    }),
+  listVerificationQueue: (courseId?: string) =>
+    request<VerificationQueueItem[]>(
+      courseId ? `/library/review-queue?course_id=${courseId}` : "/library/review-queue",
+    ),
+  reportDocument: (docId: string, payload: { reason: string; details?: string }) =>
+    request<DocumentReport>(`/documents/${docId}/reports`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listAdminReports: () => request<DocumentReport[]>("/admin/reports"),
+  resolveAdminReport: (
+    reportId: string,
+    payload: { action: "dismiss" | "remove_document"; resolution_note?: string },
+  ) =>
+    request<DocumentReport>(`/admin/reports/${reportId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
 };

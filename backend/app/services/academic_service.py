@@ -332,6 +332,14 @@ async def _ensure_course_read_access(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={"code": "ENROLLMENT_REQUIRED", "message": "Course requires invitation"},
         )
+    if course.access_policy == "enrollment_required" and not is_enrolled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "ENROLLMENT_REQUIRED",
+                "message": "Enroll in this course to access its materials",
+            },
+        )
     return course, is_enrolled
 
 

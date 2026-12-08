@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Download, Eye, RefreshCw, Trash2 } from "lucide-react";
+import { Download, Eye, Flag, RefreshCw, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import { useAuth } from "@/app/auth-context";
@@ -197,6 +197,19 @@ export function DocumentLibraryPage() {
                         </Button>
                         <Button variant="ghost" size="icon" onClick={() => handleDownload(d)} title="Download">
                           <Download className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title="Report document"
+                          onClick={async () => {
+                            await api.reportDocument(d.id, {
+                              reason: "Inaccurate or unauthorized material",
+                            });
+                            await loadDocuments();
+                          }}
+                        >
+                          <Flag className="h-4 w-4 text-amber-600" />
                         </Button>
                         {canManage && (
                           <>

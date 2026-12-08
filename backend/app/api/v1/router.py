@@ -6,6 +6,7 @@ from app.api.v1 import (
     courses,
     documents,
     health,
+    library,
     mcp_auth,
     retrieval,
     topics,
@@ -19,6 +20,7 @@ api_router.include_router(university.router)
 api_router.include_router(courses.router)
 api_router.include_router(topics.router)
 api_router.include_router(documents.router)
+api_router.include_router(library.router)
 api_router.include_router(retrieval.router)
 api_router.include_router(mcp_auth.api_mcp_auth_router)
 api_router.include_router(admin.router)
