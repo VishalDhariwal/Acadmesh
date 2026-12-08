@@ -9,10 +9,13 @@ from app.api.deps import CurrentUser, get_client_ip, get_current_user
 from app.core.database import get_db
 from app.models.users import User
 from app.schemas.auth import (
+    AcademicOptionsRead,
     LoginRequest,
     LogoutRequest,
     RefreshRequest,
     RegisterRequest,
+    StudentProfileRead,
+    StudentProfileUpdate,
     TokenPairResponse,
     UserRead,
 )
@@ -80,6 +83,12 @@ async def logout(
     return APIMessage(message="Logged out successfully")
 
 
+@router.get("/academic-options", response_model=AcademicOptionsRead)
+async def get_academic_options(db: AsyncSession = Depends(get_db)) -> AcademicOptionsRead:
+    """Return university academic programs, years, and semesters for signup/profile setup."""
+    return await auth_service.get_public_academic_options(db)
+
+
 @router.get("/me", response_model=UserRead)
 async def get_me(
     current_user: CurrentUser = Depends(get_current_user),
@@ -91,3 +100,28 @@ async def get_me(
     )
     assert user is not None
     return auth_service.user_to_read(user)
+
+
+@router.get("/profile", response_model=StudentProfileRead)
+async def get_profile(
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> StudentProfileRead:
+    """Return enriched academic profile & progression summary for the authenticated user."""
+    return await auth_service.get_student_profile(db, user_id=current_user.id)
+
+
+@router.patch("/profile", response_model=StudentProfileRead)
+async def update_profile(
+    payload: StudentProfileUpdate,
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> StudentProfileRead:
+    """Update student academic profile (program, admission batch, year/semester, source)."""
+    return await auth_service.update_student_profile(
+        db,
+        user_id=current_user.id,
+        payload=payload,
+        ip_address=get_client_ip(request),
+    )

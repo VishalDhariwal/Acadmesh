@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
@@ -25,14 +26,28 @@ router = APIRouter(tags=["Courses & Units"])
 
 @router.get("/courses", response_model=list[CourseRead])
 async def list_courses(
+    university_id: UUID | None = Query(default=None),
     program_id: UUID | None = Query(default=None),
+    academic_year_id: UUID | None = Query(default=None),
     semester_id: UUID | None = Query(default=None),
+    semester_number: int | None = Query(default=None, ge=1, le=16),
+    academic_session: str | None = Query(default=None),
+    scope: Literal["my_semester", "my_academic_year", "all_semesters"] | None = Query(default=None),
     search: str | None = Query(default=None),
     current_user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[CourseRead]:
     return await academic_service.list_courses(
-        db, user=current_user, program_id=program_id, semester_id=semester_id, search=search
+        db,
+        user=current_user,
+        university_id=university_id,
+        program_id=program_id,
+        academic_year_id=academic_year_id,
+        semester_id=semester_id,
+        semester_number=semester_number,
+        academic_session=academic_session,
+        scope=scope,
+        search=search,
     )
 
 

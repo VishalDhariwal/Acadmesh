@@ -1,9 +1,11 @@
 import type {
+  AcademicOptions,
   AcademicProgram,
   AcademicYear,
   Course,
   CourseContributor,
   CourseDetail,
+  CourseDiscoveryScope,
   CourseLearningProgress,
   CourseUnit,
   CourseVersion,
@@ -14,6 +16,7 @@ import type {
   DocumentItem,
   DocumentReport,
   DocumentUploadResponse,
+  KnowledgeSource,
   MCPTokenCreateResponse,
   MCPTokenItem,
   NextTopicRecommendation,
@@ -21,6 +24,7 @@ import type {
   RetrievalQueryResponse,
   Semester,
   StudentNote,
+  StudentProfile,
   StudentSummary,
   Subtopic,
   SystemSettings,
@@ -148,9 +152,31 @@ export const api = {
     password: string;
     full_name: string;
     student_roll_no?: string;
+    program_id?: string | null;
+    admission_batch_year?: number | null;
+    current_academic_year_id?: string | null;
+    current_year_of_study?: number | null;
+    current_semester_number?: number | null;
   }) =>
     request<TokenPairResponse>("/auth/register", {
       method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getAcademicOptions: () => request<AcademicOptions>("/auth/academic-options"),
+  getProfile: () => request<StudentProfile>("/auth/profile"),
+  updateProfile: (payload: {
+    full_name?: string;
+    student_roll_no?: string | null;
+    program_id?: string | null;
+    admission_batch_year?: number | null;
+    current_academic_year_id?: string | null;
+    current_year_of_study?: number | null;
+    current_semester_number?: number | null;
+    preferred_knowledge_source?: KnowledgeSource;
+    recompute_progression?: boolean;
+  }) =>
+    request<StudentProfile>("/auth/profile", {
+      method: "PATCH",
       body: JSON.stringify(payload),
     }),
   logout: (refreshToken: string | null) =>
@@ -187,10 +213,25 @@ export const api = {
   }) => request<Semester>("/semesters", { method: "POST", body: JSON.stringify(payload) }),
 
   // Courses & Hierarchy
-  listCourses: (params?: { program_id?: string; semester_id?: string; search?: string }) => {
+  listCourses: (params?: {
+    university_id?: string;
+    program_id?: string;
+    academic_year_id?: string;
+    semester_id?: string;
+    semester_number?: number;
+    academic_session?: string;
+    scope?: CourseDiscoveryScope;
+    search?: string;
+  }) => {
     const qs = new URLSearchParams();
+    if (params?.university_id) qs.set("university_id", params.university_id);
     if (params?.program_id) qs.set("program_id", params.program_id);
+    if (params?.academic_year_id) qs.set("academic_year_id", params.academic_year_id);
     if (params?.semester_id) qs.set("semester_id", params.semester_id);
+    if (params?.semester_number !== undefined)
+      qs.set("semester_number", String(params.semester_number));
+    if (params?.academic_session) qs.set("academic_session", params.academic_session);
+    if (params?.scope) qs.set("scope", params.scope);
     if (params?.search) qs.set("search", params.search);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<Course[]>(`/courses${suffix}`);
@@ -201,6 +242,8 @@ export const api = {
     description?: string;
     program_id?: string | null;
     semester_id?: string | null;
+    academic_session?: string | null;
+    section?: string | null;
     access_policy?: "university_open" | "enrollment_required" | "invite_only";
     is_published?: boolean;
   }) => request<Course>("/courses", { method: "POST", body: JSON.stringify(payload) }),

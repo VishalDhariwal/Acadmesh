@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
+from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -57,6 +58,7 @@ from app.schemas.academic import (
     UniversityUpdate,
 )
 from app.schemas.common import slugify
+from app.services.academic_progression import ProgressionRules
 from app.services.audit_service import record_audit_log
 
 
@@ -348,11 +350,27 @@ async def list_courses(
     db: AsyncSession,
     *,
     user: CurrentUser,
+    university_id: UUID | None = None,
     program_id: UUID | None = None,
+    academic_year_id: UUID | None = None,
     semester_id: UUID | None = None,
+    semester_number: int | None = None,
+    academic_session: str | None = None,
+    scope: Literal["my_semester", "my_academic_year", "all_semesters"] | None = None,
     search: str | None = None,
 ) -> list[CourseRead]:
-    stmt = select(Course).where(Course.university_id == user.university_id)
+    # Never expose courses from a different university tenant
+    if university_id is not None and university_id != user.university_id:
+        return []
+
+    stmt = (
+        select(Course)
+        .outerjoin(Semester, Course.semester_id == Semester.id)
+        .where(
+            Course.university_id == user.university_id,
+            Course.is_local_personal.is_(False),
+        )
+    )
 
     if not user.is_admin:
         contrib_course_ids = select(CourseContributor.course_id).where(
@@ -365,15 +383,73 @@ async def list_courses(
         stmt = stmt.where(
             (
                 (Course.is_published.is_(True))
+                & (Course.approval_status == "approved")
                 & ((Course.access_policy != "invite_only") | (Course.id.in_(enrolled_course_ids)))
             )
             | (Course.id.in_(contrib_course_ids))
         )
 
+    db_user = await db.get(User, user.id)
+    has_explicit_filter = any(
+        val is not None
+        for val in (program_id, academic_year_id, semester_id, semester_number, academic_session)
+    )
+    has_profile = db_user is not None and any(
+        val is not None
+        for val in (
+            db_user.program_id,
+            db_user.current_academic_year_id,
+            db_user.current_year_of_study,
+            db_user.current_semester_number,
+        )
+    )
+    if scope is not None:
+        effective_scope = scope
+    elif has_explicit_filter or user.is_admin or not has_profile:
+        effective_scope = "all_semesters"
+    else:
+        effective_scope = "my_semester"
+
+    # Apply explicit filters
     if program_id is not None:
         stmt = stmt.where(Course.program_id == program_id)
+    if academic_year_id is not None:
+        stmt = stmt.where(Semester.academic_year_id == academic_year_id)
     if semester_id is not None:
         stmt = stmt.where(Course.semester_id == semester_id)
+    if semester_number is not None:
+        stmt = stmt.where(Semester.number == semester_number)
+    if academic_session:
+        stmt = stmt.where(Course.academic_session.ilike(f"%{academic_session.strip()}%"))
+
+    # Apply personalized discovery scope when not overridden by explicit filters
+    if db_user is not None and effective_scope in {"my_semester", "my_academic_year"}:
+        if program_id is None and db_user.program_id is not None:
+            stmt = stmt.where(Course.program_id == db_user.program_id)
+        if academic_year_id is None and db_user.current_academic_year_id is not None:
+            stmt = stmt.where(Semester.academic_year_id == db_user.current_academic_year_id)
+
+        if (
+            effective_scope == "my_semester"
+            and semester_number is None
+            and semester_id is None
+            and db_user.current_semester_number is not None
+        ):
+            stmt = stmt.where(Semester.number == db_user.current_semester_number)
+        elif (
+            effective_scope == "my_academic_year"
+            and semester_number is None
+            and semester_id is None
+            and db_user.current_year_of_study is not None
+        ):
+            uni = await db.get(University, user.university_id)
+            sem_per_yr = ProgressionRules.from_university_settings(
+                uni.settings if uni else None
+            ).semesters_per_year
+            sem_start = (db_user.current_year_of_study - 1) * sem_per_yr + 1
+            sem_end = db_user.current_year_of_study * sem_per_yr
+            stmt = stmt.where(Semester.number.between(sem_start, sem_end))
+
     if search:
         pattern = f"%{search.strip()}%"
         stmt = stmt.where(Course.title.ilike(pattern) | Course.code.ilike(pattern))

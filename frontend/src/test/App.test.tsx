@@ -7,8 +7,10 @@ import { AppRoutes } from "@/App";
 import { CourseHierarchyEditor } from "@/components/academic/CourseHierarchyEditor";
 import { CourseProgressPanel } from "@/components/academic/CourseProgressPanel";
 import { CourseContributorsPage } from "@/pages/CourseContributorsPage";
+import { CoursesPage } from "@/pages/CoursesPage";
 import { IngestionStatusPage } from "@/pages/IngestionStatusPage";
 import { MCPConfigPage } from "@/pages/MCPConfigPage";
+import { ProfilePage } from "@/pages/ProfilePage";
 import { UploadDocumentsPage } from "@/pages/UploadDocumentsPage";
 import type { CourseDetail } from "@/types/api";
 
@@ -372,5 +374,141 @@ describe("StudyOS Frontend Phase 1", () => {
     });
     expect(screen.getByText(/Next: DFA Minimization/i)).toBeInTheDocument();
     expect(screen.getByText(/Table Filling Trick/i)).toBeInTheDocument();
+  });
+
+  it("renders CoursesPage with My Semester / My Academic Year / All Semesters filter switcher", async () => {
+    vi.spyOn(api, "getUniversity").mockResolvedValue({
+      id: "u1",
+      name: "Bennett University",
+      slug: "bennett-university",
+      email_domains: ["bennett.edu.in"],
+      is_active: true,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    });
+    vi.spyOn(api, "listPrograms").mockResolvedValue([]);
+    vi.spyOn(api, "listAcademicYears").mockResolvedValue([]);
+    vi.spyOn(api, "listSemesters").mockResolvedValue([]);
+    const listCoursesSpy = vi.spyOn(api, "listCourses").mockResolvedValue([
+      {
+        id: "c1",
+        university_id: "u1",
+        program_id: "p1",
+        semester_id: "s5",
+        program_name: "B.Tech CSE",
+        semester_label: "Semester 5",
+        semester_number: 5,
+        academic_year_label: "2026-27",
+        code: "CS301",
+        title: "Automata Theory",
+        slug: "cs301",
+        description: null,
+        academic_session: "Monsoon 2026",
+        access_policy: "university_open",
+        is_published: true,
+        active_version_id: null,
+        unit_count: 3,
+        topic_count: 5,
+        document_count: 2,
+        is_enrolled: true,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <CoursesPage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Automata Theory/i)).toBeInTheDocument();
+    });
+    expect(listCoursesSpy).toHaveBeenCalledWith(expect.objectContaining({ scope: "my_semester" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "My Academic Year" }));
+    await waitFor(() => {
+      expect(listCoursesSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ scope: "my_academic_year" }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "All Semesters" }));
+    await waitFor(() => {
+      expect(listCoursesSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ scope: "all_semesters" }),
+      );
+    });
+  });
+
+  it("renders ProfilePage with admission batch separated from current study year and semester", async () => {
+    vi.spyOn(api, "getProfile").mockResolvedValue({
+      user: {
+        id: "u1",
+        university_id: "uni1",
+        email: "student@bennett.edu.in",
+        full_name: "Student B",
+        student_roll_no: "E24CSE01",
+        program_id: "p1",
+        admission_batch_year: 2024,
+        current_academic_year_id: "y1",
+        current_year_of_study: 3,
+        current_semester_number: 5,
+        preferred_knowledge_source: "shared",
+        is_active: true,
+        is_verified: true,
+        roles: ["student"],
+        last_login_at: null,
+        created_at: "2026-01-01T00:00:00Z",
+      },
+      university_name: "Bennett University",
+      university_slug: "bennett-university",
+      program_name: "B.Tech CSE",
+      program_code: "BTECH-CSE",
+      academic_year_label: "2026-27",
+      computed_year_of_study: 3,
+      computed_semester_number: 5,
+      year_of_study_label: "Third Year",
+      is_progression_overridden: false,
+    });
+    vi.spyOn(api, "listPrograms").mockResolvedValue([
+      {
+        id: "p1",
+        university_id: "uni1",
+        name: "B.Tech CSE",
+        code: "BTECH-CSE",
+        degree_type: "B.Tech",
+        duration_years: 4,
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    vi.spyOn(api, "listAcademicYears").mockResolvedValue([
+      {
+        id: "y1",
+        university_id: "uni1",
+        label: "2026-27",
+        start_date: "2026-07-15",
+        end_date: "2027-05-30",
+        is_current: true,
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <ProfilePage />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Academic Profile/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Third Year/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Recompute from Batch & Session/i })).toBeInTheDocument();
   });
 });

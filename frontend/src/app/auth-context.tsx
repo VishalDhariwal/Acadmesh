@@ -11,7 +11,13 @@ interface AuthContextValue {
     password: string;
     full_name: string;
     student_roll_no?: string;
+    program_id?: string | null;
+    admission_batch_year?: number | null;
+    current_academic_year_id?: string | null;
+    current_year_of_study?: number | null;
+    current_semester_number?: number | null;
   }) => Promise<void>;
+  refreshUser: () => Promise<void>;
   logout: () => Promise<void>;
   hasAnyRole: (...roles: string[]) => boolean;
 }
@@ -21,6 +27,11 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const refreshUser = async () => {
+    const u = await api.me();
+    setUser(u);
+  };
 
   useEffect(() => {
     const { accessToken, refreshToken } = getStoredTokens();
@@ -49,6 +60,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     password: string;
     full_name: string;
     student_roll_no?: string;
+    program_id?: string | null;
+    admission_batch_year?: number | null;
+    current_academic_year_id?: string | null;
+    current_year_of_study?: number | null;
+    current_semester_number?: number | null;
   }) => {
     const res = await api.register(payload);
     storeTokens(res.access_token, res.refresh_token);
@@ -70,7 +86,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     Boolean(user && user.roles.some((r) => roles.includes(r)));
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, hasAnyRole }}>
+    <AuthContext.Provider
+      value={{ user, loading, login, register, refreshUser, logout, hasAnyRole }}
+    >
       {children}
     </AuthContext.Provider>
   );

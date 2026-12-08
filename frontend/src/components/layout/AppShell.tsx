@@ -11,6 +11,7 @@ import {
   Settings,
   Upload,
   UserCheck,
+  UserCog,
   Users,
 } from "lucide-react";
 import { NavLink, Outlet } from "react-router-dom";
@@ -28,6 +29,7 @@ const NAV_ITEMS = [
   { to: "/upload", label: "Upload Documents", icon: Upload },
   { to: "/ingestion", label: "Ingestion Status", icon: Activity },
   { to: "/contributors", label: "Course Contributors", icon: UserCheck },
+  { to: "/profile", label: "Academic Profile", icon: UserCog },
   { to: "/students", label: "Student Management", icon: Users, adminOnly: true },
   { to: "/mcp", label: "MCP Configuration", icon: PlugZap },
   { to: "/settings", label: "System Settings", icon: Settings, adminOnly: true },

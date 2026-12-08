@@ -12,6 +12,7 @@ import { HierarchyPage } from "@/pages/HierarchyPage";
 import { IngestionStatusPage } from "@/pages/IngestionStatusPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { MCPConfigPage } from "@/pages/MCPConfigPage";
+import { ProfilePage } from "@/pages/ProfilePage";
 import { RegisterPage } from "@/pages/RegisterPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { StudentsPage } from "@/pages/StudentsPage";
@@ -58,6 +59,7 @@ export function AppRoutes() {
         <Route path="/upload" element={<UploadDocumentsPage />} />
         <Route path="/ingestion" element={<IngestionStatusPage />} />
         <Route path="/contributors" element={<CourseContributorsPage />} />
+        <Route path="/profile" element={<ProfilePage />} />
         <Route
           path="/students"
           element={

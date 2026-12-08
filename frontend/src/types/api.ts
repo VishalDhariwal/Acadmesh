@@ -1,14 +1,64 @@
+export type KnowledgeSource = "shared" | "local" | "both";
+export type CourseDiscoveryScope = "my_semester" | "my_academic_year" | "all_semesters";
+
 export interface User {
   id: string;
   university_id: string;
   email: string;
   full_name: string;
   student_roll_no: string | null;
+  program_id?: string | null;
+  admission_batch_year?: number | null;
+  current_academic_year_id?: string | null;
+  current_year_of_study?: number | null;
+  current_semester_number?: number | null;
+  preferred_knowledge_source?: KnowledgeSource;
   is_active: boolean;
   is_verified: boolean;
   roles: string[];
   last_login_at: string | null;
   created_at: string;
+}
+
+export interface StudentProfile {
+  user: User;
+  university_name: string;
+  university_slug: string;
+  program_name: string | null;
+  program_code: string | null;
+  academic_year_label: string | null;
+  computed_year_of_study: number | null;
+  computed_semester_number: number | null;
+  year_of_study_label: string | null;
+  is_progression_overridden: boolean;
+}
+
+export interface AcademicOptions {
+  university: {
+    id: string;
+    name: string;
+    slug: string;
+    email_domains: string[];
+  };
+  programs: Array<{
+    id: string;
+    code: string;
+    name: string;
+    degree_type: string | null;
+    duration_years: number | null;
+  }>;
+  academic_years: Array<{
+    id: string;
+    label: string;
+    is_current: boolean;
+  }>;
+  semesters: Array<{
+    id: string;
+    program_id: string;
+    academic_year_id: string;
+    number: number;
+    label: string;
+  }>;
 }
 
 export interface TokenPairResponse {
@@ -110,10 +160,17 @@ export interface Course {
   semester_id: string | null;
   program_name: string | null;
   semester_label: string | null;
+  semester_number?: number | null;
+  academic_year_id?: string | null;
+  academic_year_label?: string | null;
   code: string;
   title: string;
   slug: string;
   description: string | null;
+  academic_session?: string | null;
+  section?: string | null;
+  approval_status?: string;
+  is_local_personal?: boolean;
   access_policy: "university_open" | "enrollment_required" | "invite_only";
   is_published: boolean;
   active_version_id: string | null;

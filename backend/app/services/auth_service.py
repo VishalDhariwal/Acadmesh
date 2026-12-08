@@ -16,15 +16,23 @@ from app.core.security import (
     hash_token,
     verify_password,
 )
-from app.models.academic import University
+from app.models.academic import AcademicProgram, AcademicYear, Semester, University
 from app.models.users import CourseEnrollment, RefreshToken, User, UserRole
 from app.schemas.auth import (
+    AcademicOptionProgram,
+    AcademicOptionSemester,
+    AcademicOptionsRead,
+    AcademicOptionUniversity,
+    AcademicOptionYear,
     LoginRequest,
     RegisterRequest,
+    StudentProfileRead,
+    StudentProfileUpdate,
     StudentSummaryRead,
     TokenPairResponse,
     UserRead,
 )
+from app.services.academic_progression import compute_student_progression
 from app.services.audit_service import record_audit_log
 
 VALID_ROLES = {"super_admin", "admin", "contributor", "student"}
@@ -110,6 +118,253 @@ async def _issue_token_pair(
     )
 
 
+async def _validate_academic_profile_refs(
+    db: AsyncSession,
+    *,
+    university_id: UUID,
+    program_id: UUID | None,
+    academic_year_id: UUID | None,
+) -> tuple[AcademicProgram | None, AcademicYear | None]:
+    program: AcademicProgram | None = None
+    if program_id is not None:
+        program = await db.get(AcademicProgram, program_id)
+        if program is None or program.university_id != university_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "PROGRAM_NOT_FOUND",
+                    "message": "Academic program not found in this university",
+                },
+            )
+    acad_year: AcademicYear | None = None
+    if academic_year_id is not None:
+        acad_year = await db.get(AcademicYear, academic_year_id)
+        if acad_year is None or acad_year.university_id != university_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "ACADEMIC_YEAR_NOT_FOUND",
+                    "message": "Academic year not found in this university",
+                },
+            )
+    elif university_id is not None:
+        acad_year = await db.scalar(
+            select(AcademicYear)
+            .where(AcademicYear.university_id == university_id, AcademicYear.is_current.is_(True))
+            .order_by(AcademicYear.created_at.desc())
+            .limit(1)
+        )
+    return program, acad_year
+
+
+async def get_public_academic_options(db: AsyncSession) -> AcademicOptionsRead:
+    """Return university academic programs, years, and semesters for signup/profile UI."""
+    uni = await ensure_default_university(db)
+    programs = list(
+        await db.scalars(
+            select(AcademicProgram)
+            .where(AcademicProgram.university_id == uni.id)
+            .order_by(AcademicProgram.name.asc())
+        )
+    )
+    years = list(
+        await db.scalars(
+            select(AcademicYear)
+            .where(AcademicYear.university_id == uni.id)
+            .order_by(AcademicYear.label.desc())
+        )
+    )
+    semesters = list(
+        await db.scalars(
+            select(Semester)
+            .join(AcademicProgram, Semester.program_id == AcademicProgram.id)
+            .where(AcademicProgram.university_id == uni.id)
+            .order_by(Semester.number.asc())
+        )
+    )
+    return AcademicOptionsRead(
+        university=AcademicOptionUniversity(
+            id=uni.id,
+            name=uni.name,
+            slug=uni.slug,
+            email_domains=list(uni.email_domains or []),
+        ),
+        programs=[
+            AcademicOptionProgram(
+                id=p.id,
+                code=p.code,
+                name=p.name,
+                degree_type=p.degree_type,
+                duration_years=p.duration_years,
+            )
+            for p in programs
+        ],
+        academic_years=[
+            AcademicOptionYear(id=y.id, label=y.label, is_current=y.is_current) for y in years
+        ],
+        semesters=[
+            AcademicOptionSemester(
+                id=s.id,
+                program_id=s.program_id,
+                academic_year_id=s.academic_year_id,
+                number=s.number,
+                label=s.label,
+            )
+            for s in semesters
+        ],
+    )
+
+
+async def build_student_profile_read(db: AsyncSession, user: User) -> StudentProfileRead:
+    uni = await db.get(University, user.university_id)
+    assert uni is not None
+    prog = await db.get(AcademicProgram, user.program_id) if user.program_id else None
+    acad_year = (
+        await db.get(AcademicYear, user.current_academic_year_id)
+        if user.current_academic_year_id
+        else None
+    )
+    if acad_year is None:
+        acad_year = await db.scalar(
+            select(AcademicYear)
+            .where(AcademicYear.university_id == uni.id, AcademicYear.is_current.is_(True))
+            .order_by(AcademicYear.created_at.desc())
+            .limit(1)
+        )
+    prog_res = compute_student_progression(
+        admission_batch_year=user.admission_batch_year,
+        academic_year_start_date=acad_year.start_date if acad_year else None,
+        academic_year_label=acad_year.label if acad_year else None,
+        duration_years=prog.duration_years if prog else None,
+        university_settings=uni.settings,
+        manual_year_of_study=user.current_year_of_study,
+        manual_semester_number=user.current_semester_number,
+    )
+    return StudentProfileRead(
+        user=user_to_read(user),
+        university_name=uni.name,
+        university_slug=uni.slug,
+        program_name=prog.name if prog else None,
+        program_code=prog.code if prog else None,
+        academic_year_label=acad_year.label if acad_year else None,
+        computed_year_of_study=prog_res.computed_year_of_study,
+        computed_semester_number=prog_res.computed_semester_number,
+        year_of_study_label=prog_res.year_label,
+        is_progression_overridden=prog_res.is_overridden,
+    )
+
+
+async def get_student_profile(db: AsyncSession, *, user_id: UUID) -> StudentProfileRead:
+    user = await db.scalar(select(User).options(selectinload(User.roles)).where(User.id == user_id))
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "NOT_FOUND", "message": "User not found"},
+        )
+    return await build_student_profile_read(db, user)
+
+
+async def update_student_profile(
+    db: AsyncSession,
+    *,
+    user_id: UUID,
+    payload: StudentProfileUpdate,
+    ip_address: str | None = None,
+) -> StudentProfileRead:
+    user = await db.scalar(select(User).options(selectinload(User.roles)).where(User.id == user_id))
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "NOT_FOUND", "message": "User not found"},
+        )
+
+    uni = await db.get(University, user.university_id)
+    assert uni is not None
+
+    next_prog_id = (
+        payload.program_id if "program_id" in payload.model_fields_set else user.program_id
+    )
+    next_year_id = (
+        payload.current_academic_year_id
+        if "current_academic_year_id" in payload.model_fields_set
+        else user.current_academic_year_id
+    )
+    prog, acad_year = await _validate_academic_profile_refs(
+        db,
+        university_id=user.university_id,
+        program_id=next_prog_id,
+        academic_year_id=next_year_id,
+    )
+
+    if payload.full_name is not None:
+        user.full_name = payload.full_name.strip()
+    if "student_roll_no" in payload.model_fields_set:
+        user.student_roll_no = payload.student_roll_no.strip() if payload.student_roll_no else None
+    if "program_id" in payload.model_fields_set:
+        user.program_id = payload.program_id
+    if "admission_batch_year" in payload.model_fields_set:
+        user.admission_batch_year = payload.admission_batch_year
+    if "current_academic_year_id" in payload.model_fields_set:
+        user.current_academic_year_id = payload.current_academic_year_id
+    elif user.current_academic_year_id is None and acad_year is not None:
+        user.current_academic_year_id = acad_year.id
+
+    if "preferred_knowledge_source" in payload.model_fields_set and (
+        payload.preferred_knowledge_source is not None
+    ):
+        user.preferred_knowledge_source = payload.preferred_knowledge_source
+
+    manual_year = (
+        payload.current_year_of_study
+        if "current_year_of_study" in payload.model_fields_set
+        else user.current_year_of_study
+    )
+    manual_sem = (
+        payload.current_semester_number
+        if "current_semester_number" in payload.model_fields_set
+        else user.current_semester_number
+    )
+    if payload.recompute_progression:
+        if "current_year_of_study" not in payload.model_fields_set:
+            manual_year = None
+        if "current_semester_number" not in payload.model_fields_set:
+            manual_sem = None
+
+    prog_res = compute_student_progression(
+        admission_batch_year=user.admission_batch_year,
+        academic_year_start_date=acad_year.start_date if acad_year else None,
+        academic_year_label=acad_year.label if acad_year else None,
+        duration_years=prog.duration_years if prog else None,
+        university_settings=uni.settings,
+        manual_year_of_study=manual_year,
+        manual_semester_number=manual_sem,
+    )
+    user.current_year_of_study = prog_res.effective_year_of_study
+    user.current_semester_number = prog_res.effective_semester_number
+
+    await record_audit_log(
+        db,
+        actor_user_id=user.id,
+        action="user.profile_updated",
+        resource_type="user",
+        resource_id=str(user.id),
+        metadata={
+            "program_id": str(user.program_id) if user.program_id else None,
+            "admission_batch_year": user.admission_batch_year,
+            "current_year_of_study": user.current_year_of_study,
+            "current_semester_number": user.current_semester_number,
+            "preferred_knowledge_source": user.preferred_knowledge_source,
+        },
+        ip_address=ip_address,
+    )
+    await db.commit()
+    reloaded = await db.scalar(
+        select(User).options(selectinload(User.roles)).where(User.id == user.id)
+    )
+    assert reloaded is not None
+    return await build_student_profile_read(db, reloaded)
+
+
 async def register_student(
     db: AsyncSession,
     payload: RegisterRequest,
@@ -148,8 +403,33 @@ async def register_student(
             detail={"code": "EMAIL_ALREADY_REGISTERED", "message": "Email already registered"},
         )
 
+    prog, acad_year = await _validate_academic_profile_refs(
+        db,
+        university_id=uni.id,
+        program_id=payload.program_id,
+        academic_year_id=payload.current_academic_year_id,
+    )
+    prog_res = compute_student_progression(
+        admission_batch_year=payload.admission_batch_year,
+        academic_year_start_date=acad_year.start_date if acad_year else None,
+        academic_year_label=acad_year.label if acad_year else None,
+        duration_years=prog.duration_years if prog else None,
+        university_settings=uni.settings,
+        manual_year_of_study=payload.current_year_of_study,
+        manual_semester_number=payload.current_semester_number,
+    )
+    effective_acad_year_id = payload.current_academic_year_id or (
+        acad_year.id if acad_year and payload.admission_batch_year is not None else None
+    )
+
     user = User(
         university_id=uni.id,
+        program_id=payload.program_id,
+        admission_batch_year=payload.admission_batch_year,
+        current_academic_year_id=effective_acad_year_id,
+        current_year_of_study=prog_res.effective_year_of_study,
+        current_semester_number=prog_res.effective_semester_number,
+        preferred_knowledge_source="shared",
         email=normalized_email,
         password_hash=hash_password(payload.password),
         full_name=payload.full_name.strip(),
