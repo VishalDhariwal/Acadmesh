@@ -87,6 +87,12 @@ export function CourseDetailPage() {
 
         {isAdmin && (
           <div className="flex items-center gap-2">
+            <Link
+              to={`/upload?courseId=${course.id}`}
+              className="inline-flex items-center rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+            >
+              Upload Material
+            </Link>
             <Button variant="outline" size="sm" onClick={handleTogglePublish}>
               {course.is_published ? "Unpublish" : "Publish Course"}
             </Button>

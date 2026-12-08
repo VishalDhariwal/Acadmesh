@@ -45,8 +45,15 @@ class Settings(BaseSettings):
     embedding_model_name: str = "BAAI/bge-base-en-v1.5"
     embedding_model_version: str = "v1.5"
     embedding_dimension: int = Field(default=768, ge=64, le=4096)
+    embedding_batch_size: int = Field(default=32, ge=1, le=256)
+    embedding_max_retries: int = Field(default=3, ge=1, le=10)
     reranker_enabled: bool = False
     reranker_model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+
+    ocr_enabled: bool = True
+    ocr_min_text_chars: int = Field(default=40, ge=0, le=500)
+    worker_poll_interval_seconds: float = Field(default=2.0, ge=0.2, le=60.0)
+    worker_stale_lock_seconds: int = Field(default=300, ge=30, le=3600)
 
     storage_backend: str = "postgres"
     local_storage_path: str = "./storage/documents"

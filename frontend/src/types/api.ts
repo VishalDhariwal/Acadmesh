@@ -198,3 +198,101 @@ export interface SystemSettings {
     is_active: boolean;
   }>;
 }
+
+export type DocumentContentType =
+  | "syllabus"
+  | "professor_ppt"
+  | "lecture_notes"
+  | "pyq"
+  | "solved_examples"
+  | "reference_book"
+  | "supplementary";
+
+export interface ProcessingJob {
+  id: string;
+  document_id: string;
+  document_version_id: string;
+  document_title: string | null;
+  course_id: string | null;
+  status: string;
+  attempt_count: number;
+  max_attempts: number;
+  error_stage: string | null;
+  error_message: string | null;
+  metrics_json: Record<string, unknown>;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DocumentAsset {
+  id: string;
+  document_id: string;
+  asset_type: string;
+  page_number: number | null;
+  slide_number: number | null;
+  caption_text: string | null;
+  ocr_text: string | null;
+  width: number | null;
+  height: number | null;
+  created_at: string;
+}
+
+export interface DocumentItem {
+  id: string;
+  university_id: string;
+  course_id: string;
+  unit_id: string | null;
+  topic_id: string | null;
+  uploaded_by: string | null;
+  title: string;
+  original_filename: string;
+  mime_type: string;
+  file_extension: string;
+  file_size_bytes: number;
+  sha256_hash: string;
+  content_type: string;
+  attribution_author: string | null;
+  attribution_source: string | null;
+  license_type: string | null;
+  visibility: string;
+  verification_status: string;
+  storage_backend: string;
+  latest_job_status: string | null;
+  chunk_count: number;
+  asset_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DocumentDetail extends DocumentItem {
+  latest_job: ProcessingJob | null;
+  assets: DocumentAsset[];
+}
+
+export interface DocumentUploadResponse {
+  duplicate: boolean;
+  message: string;
+  document: DocumentItem;
+  job: ProcessingJob | null;
+}
+
+export interface DocumentChunk {
+  id: string;
+  document_id: string;
+  course_id: string;
+  unit_id: string | null;
+  topic_id: string | null;
+  subtopic_id: string | null;
+  chunk_text: string;
+  token_count: number;
+  content_type: string;
+  pedagogical_type: string;
+  page_number: number | null;
+  slide_number: number | null;
+  lecture_number: number | null;
+  sequence_number: number;
+  source_metadata: Record<string, unknown>;
+  created_at: string;
+}

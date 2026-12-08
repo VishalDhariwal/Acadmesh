@@ -6,12 +6,15 @@ import { AcademicStructurePage } from "@/pages/AcademicStructurePage";
 import { CourseDetailPage } from "@/pages/CourseDetailPage";
 import { CoursesPage } from "@/pages/CoursesPage";
 import { DashboardPage } from "@/pages/DashboardPage";
+import { DocumentLibraryPage } from "@/pages/DocumentLibraryPage";
 import { HierarchyPage } from "@/pages/HierarchyPage";
+import { IngestionStatusPage } from "@/pages/IngestionStatusPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { PhasePlaceholderPage } from "@/pages/PhasePlaceholderPage";
 import { RegisterPage } from "@/pages/RegisterPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { StudentsPage } from "@/pages/StudentsPage";
+import { UploadDocumentsPage } from "@/pages/UploadDocumentsPage";
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -50,36 +53,9 @@ export function AppRoutes() {
         <Route path="/courses" element={<CoursesPage />} />
         <Route path="/courses/:courseId" element={<CourseDetailPage />} />
         <Route path="/hierarchy" element={<HierarchyPage />} />
-        <Route
-          path="/documents"
-          element={
-            <PhasePlaceholderPage
-              title="Document Library"
-              phase="Phase 2"
-              description="Browse verified syllabi, professor PPTs, lecture notes, PYQs, and solved examples."
-            />
-          }
-        />
-        <Route
-          path="/upload"
-          element={
-            <PhasePlaceholderPage
-              title="Upload Documents"
-              phase="Phase 2"
-              description="Upload PDF, PPTX, DOCX, and TXT materials with automatic deduplication and academic tagging."
-            />
-          }
-        />
-        <Route
-          path="/ingestion"
-          element={
-            <PhasePlaceholderPage
-              title="Ingestion Status"
-              phase="Phase 2"
-              description="Monitor extraction, semantic chunking, BGE embedding batches, and retry failed jobs."
-            />
-          }
-        />
+        <Route path="/documents" element={<DocumentLibraryPage />} />
+        <Route path="/upload" element={<UploadDocumentsPage />} />
+        <Route path="/ingestion" element={<IngestionStatusPage />} />
         <Route
           path="/contributors"
           element={

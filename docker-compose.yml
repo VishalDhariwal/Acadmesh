@@ -35,6 +35,23 @@ services:
     volumes:
       - studyos_blobs:/app/storage
 
+  worker:
+    build:
+      context: ./backend
+      dockerfile: ../infra/docker/backend.Dockerfile
+    container_name: studyos-worker
+    command: ["python", "-m", "app.worker"]
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-studyos}:${POSTGRES_PASSWORD:-studyos_dev}@postgres:5432/${POSTGRES_DB:-studyos}
+      DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-studyos}:${POSTGRES_PASSWORD:-studyos_dev}@postgres:5432/${POSTGRES_DB:-studyos}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - studyos_blobs:/app/storage
+
   frontend:
     build:
       context: ./frontend

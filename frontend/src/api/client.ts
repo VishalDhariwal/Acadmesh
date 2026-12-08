@@ -5,6 +5,12 @@ import type {
   CourseDetail,
   CourseUnit,
   DashboardSummary,
+  DocumentChunk,
+  DocumentContentType,
+  DocumentDetail,
+  DocumentItem,
+  DocumentUploadResponse,
+  ProcessingJob,
   Semester,
   StudentSummary,
   Subtopic,
@@ -266,4 +272,88 @@ export const api = {
       body: JSON.stringify({ is_active }),
     }),
   getSystemSettings: () => request<SystemSettings>("/admin/settings"),
+
+  // Documents & Ingestion
+  uploadCourseDocument: (
+    courseId: string,
+    payload: {
+      file: File;
+      title?: string;
+      content_type: DocumentContentType;
+      unit_id?: string;
+      topic_id?: string;
+      attribution_author?: string;
+      attribution_source?: string;
+      license_type?: string;
+    },
+  ) => {
+    const form = new FormData();
+    form.append("file", payload.file);
+    form.append("content_type", payload.content_type);
+    if (payload.title) form.append("title", payload.title);
+    if (payload.unit_id) form.append("unit_id", payload.unit_id);
+    if (payload.topic_id) form.append("topic_id", payload.topic_id);
+    if (payload.attribution_author) form.append("attribution_author", payload.attribution_author);
+    if (payload.attribution_source) form.append("attribution_source", payload.attribution_source);
+    if (payload.license_type) form.append("license_type", payload.license_type);
+    return request<DocumentUploadResponse>(`/courses/${courseId}/documents`, {
+      method: "POST",
+      body: form,
+    });
+  },
+  listCourseDocuments: (
+    courseId: string,
+    params?: { content_type?: string; verification_status?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.content_type) qs.set("content_type", params.content_type);
+    if (params?.verification_status) qs.set("verification_status", params.verification_status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<DocumentItem[]>(`/courses/${courseId}/documents${suffix}`);
+  },
+  getDocumentDetail: (docId: string) => request<DocumentDetail>(`/documents/${docId}`),
+  downloadDocumentBlob: async (docId: string): Promise<Blob> => {
+    const { accessToken } = getStoredTokens();
+    const resp = await fetch(`${API_BASE}/documents/${docId}/download`, {
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+    });
+    if (!resp.ok) throw new ApiError(resp.status, "DOWNLOAD_FAILED", "Failed to download file");
+    return resp.blob();
+  },
+  updateDocument: (
+    docId: string,
+    payload: Partial<{
+      title: string;
+      unit_id: string;
+      topic_id: string;
+      content_type: DocumentContentType;
+      verification_status: string;
+    }>,
+  ) =>
+    request<DocumentItem>(`/documents/${docId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteDocument: (docId: string) =>
+    request<{ message: string }>(`/documents/${docId}`, { method: "DELETE" }),
+  listDocumentChunks: (docId: string) => request<DocumentChunk[]>(`/documents/${docId}/chunks`),
+  updateChunk: (
+    chunkId: string,
+    payload: Partial<{ unit_id: string; topic_id: string; pedagogical_type: string }>,
+  ) =>
+    request<DocumentChunk>(`/chunks/${chunkId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  reprocessDocument: (docId: string) =>
+    request<ProcessingJob>(`/documents/${docId}/reprocess`, { method: "POST" }),
+  listIngestionJobs: (params?: { status?: string; course_id?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set("status", params.status);
+    if (params?.course_id) qs.set("course_id", params.course_id);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<ProcessingJob[]>(`/ingestion/jobs${suffix}`);
+  },
+  retryIngestionJob: (jobId: string) =>
+    request<ProcessingJob>(`/ingestion/jobs/${jobId}/retry`, { method: "POST" }),
 };

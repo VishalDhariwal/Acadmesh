@@ -1,9 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
+import { api } from "@/api/client";
 import { AuthProvider } from "@/app/auth-context";
 import { AppRoutes } from "@/App";
 import { CourseHierarchyEditor } from "@/components/academic/CourseHierarchyEditor";
+import { IngestionStatusPage } from "@/pages/IngestionStatusPage";
+import { UploadDocumentsPage } from "@/pages/UploadDocumentsPage";
 import type { CourseDetail } from "@/types/api";
 
 describe("StudyOS Frontend Phase 1", () => {
@@ -96,5 +99,93 @@ describe("StudyOS Frontend Phase 1", () => {
     const unitTitleInput = screen.getByPlaceholderText("Context-Free Grammars");
     fireEvent.change(unitTitleInput, { target: { value: "Pushdown Automata" } });
     expect((unitTitleInput as HTMLInputElement).value).toBe("Pushdown Automata");
+  });
+
+  it("renders UploadDocumentsPage and IngestionStatusPage with job retry control", async () => {
+    vi.spyOn(api, "listCourses").mockResolvedValue([
+      {
+        id: "c1",
+        university_id: "u1",
+        program_id: null,
+        semester_id: null,
+        program_name: "B.Tech CSE",
+        semester_label: "Semester 5",
+        code: "CS301",
+        title: "Automata Theory",
+        slug: "cs301-automata-theory",
+        description: null,
+        access_policy: "university_open",
+        is_published: true,
+        active_version_id: null,
+        unit_count: 1,
+        topic_count: 1,
+        document_count: 0,
+        is_enrolled: false,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    vi.spyOn(api, "getCourseDetail").mockResolvedValue({
+      id: "c1",
+      university_id: "u1",
+      program_id: null,
+      semester_id: null,
+      program_name: "B.Tech CSE",
+      semester_label: "Semester 5",
+      code: "CS301",
+      title: "Automata Theory",
+      slug: "cs301-automata-theory",
+      description: null,
+      access_policy: "university_open",
+      is_published: true,
+      active_version_id: null,
+      unit_count: 0,
+      topic_count: 0,
+      document_count: 0,
+      is_enrolled: false,
+      units: [],
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    });
+
+    render(
+      <MemoryRouter>
+        <UploadDocumentsPage />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/Upload Academic Materials/i)).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: /Upload & Queue Ingestion/i })).toBeInTheDocument();
+
+    vi.spyOn(api, "listIngestionJobs").mockResolvedValue([
+      {
+        id: "j1",
+        document_id: "d1",
+        document_version_id: "dv1",
+        document_title: "Automata Lecture 3",
+        course_id: "c1",
+        status: "failed",
+        attempt_count: 1,
+        max_attempts: 3,
+        error_stage: "extracting",
+        error_message: "Corrupted stream",
+        metrics_json: {},
+        started_at: null,
+        completed_at: null,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <IngestionStatusPage />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/Automata Lecture 3/i)).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
   });
 });
