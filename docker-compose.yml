@@ -1,0 +1,50 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: studyos-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-studyos}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-studyos_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-studyos}
+    ports:
+      - "5432:5432"
+    volumes:
+      - studyos_pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-studyos} -d ${POSTGRES_DB:-studyos}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: ../infra/docker/backend.Dockerfile
+    container_name: studyos-api
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-studyos}:${POSTGRES_PASSWORD:-studyos_dev}@postgres:5432/${POSTGRES_DB:-studyos}
+      DATABASE_SYNC_URL: postgresql+psycopg://${POSTGRES_USER:-studyos}:${POSTGRES_PASSWORD:-studyos_dev}@postgres:5432/${POSTGRES_DB:-studyos}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - studyos_blobs:/app/storage
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: ../infra/docker/frontend.Dockerfile
+    container_name: studyos-frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - api
+
+volumes:
+  studyos_pgdata:
+  studyos_blobs:

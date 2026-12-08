@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+ROOT_ENV_PATH = Path(__file__).resolve().parents[3] / ".env"
+
+
+class Settings(BaseSettings):
+    """Application settings loaded from environment variables and optional root .env."""
+
+    model_config = SettingsConfigDict(
+        env_file=str(ROOT_ENV_PATH) if ROOT_ENV_PATH.exists() else ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "StudyOS"
+    app_env: str = "development"
+    log_level: str = "INFO"
+
+    database_url: str = "postgresql+asyncpg://studyos:studyos_dev@localhost:5432/studyos"
+    database_sync_url: str = "postgresql+psycopg://studyos:studyos_dev@localhost:5432/studyos"
+    db_pool_size: int = Field(default=15, ge=2, le=100)
+    db_max_overflow: int = Field(default=10, ge=0, le=100)
+
+    jwt_secret: str = "dev-only-change-me-in-production-32bytes-minimum"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = Field(default=15, ge=1, le=1440)
+    refresh_token_expire_days: int = Field(default=14, ge=1, le=90)
+    cors_origins: Annotated[list[str], NoDecode] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+
+    default_university_name: str = "Bennett University"
+    default_university_slug: str = "bennett-university"
+    allowed_email_domains: Annotated[list[str], NoDecode] = []
+
+    embedding_provider: str = "bge"
+    embedding_model_name: str = "BAAI/bge-base-en-v1.5"
+    embedding_model_version: str = "v1.5"
+    embedding_dimension: int = Field(default=768, ge=64, le=4096)
+    reranker_enabled: bool = False
+    reranker_model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+
+    storage_backend: str = "postgres"
+    local_storage_path: str = "./storage/documents"
+    max_upload_mb: int = Field(default=50, ge=1, le=500)
+
+    @field_validator("cors_origins", "allowed_email_domains", mode="before")
+    @classmethod
+    def _parse_csv_list(cls, value: object) -> list[str]:
+        if value is None or value == "":
+            return []
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        if isinstance(value, list):
+            return [str(item).strip() for item in value if str(item).strip()]
+        raise ValueError("Expected comma-separated string or list of strings")
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached settings instance."""
+    return Settings()
