@@ -233,7 +233,7 @@ async def test_phase4_remote_mcp_streamable_http_and_auth_lifecycle(
 
                         tools_resp = await session.list_tools()
                         tool_names = {t.name for t in tools_resp.tools}
-                        assert tool_names == {
+                        assert {
                             "list_courses",
                             "get_course_details",
                             "get_course_outline",
@@ -246,7 +246,12 @@ async def test_phase4_remote_mcp_streamable_http_and_auth_lifecycle(
                             "get_solved_examples",
                             "get_pyqs",
                             "get_topic_summary",
-                        }
+                            "get_learning_progress",
+                            "update_learning_progress",
+                            "get_next_learning_topic",
+                            "get_revision_topics",
+                        }.issubset(tool_names)
+                        assert len(tool_names) == 16
 
                         # Course discovery
                         courses_data = _extract_tool_json(

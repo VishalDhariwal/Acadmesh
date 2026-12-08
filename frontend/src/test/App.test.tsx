@@ -5,6 +5,7 @@ import { api } from "@/api/client";
 import { AuthProvider } from "@/app/auth-context";
 import { AppRoutes } from "@/App";
 import { CourseHierarchyEditor } from "@/components/academic/CourseHierarchyEditor";
+import { CourseProgressPanel } from "@/components/academic/CourseProgressPanel";
 import { CourseContributorsPage } from "@/pages/CourseContributorsPage";
 import { IngestionStatusPage } from "@/pages/IngestionStatusPage";
 import { MCPConfigPage } from "@/pages/MCPConfigPage";
@@ -284,5 +285,92 @@ describe("StudyOS Frontend Phase 1", () => {
       expect(screen.getByText(/Pending TA Slides/i)).toBeInTheDocument();
     });
     expect(screen.getByRole("button", { name: /Approve/i })).toBeInTheDocument();
+  });
+
+  it("renders CourseProgressPanel with progress stats, recommendation, and private notes", async () => {
+    vi.spyOn(api, "getCourseProgress").mockResolvedValue({
+      course_id: "c1",
+      last_studied_topic_id: "t1",
+      last_studied_topic_title: "DFA Basics",
+      last_studied_at: "2026-01-01T00:00:00Z",
+      stats: {
+        total_topics: 2,
+        completed: 1,
+        in_progress: 1,
+        not_started: 0,
+        marked_for_revision: 1,
+      },
+      topics: [
+        {
+          topic_id: "t1",
+          unit_id: "u1",
+          unit_number: 1,
+          unit_title: "Finite Automata",
+          title: "DFA Basics",
+          sequence_order: 1,
+          status: "completed",
+          difficulty: "easy",
+          marked_for_revision: false,
+          revision_count: 0,
+          last_interacted_at: "2026-01-01T00:00:00Z",
+          completed_at: "2026-01-01T00:00:00Z",
+        },
+        {
+          topic_id: "t2",
+          unit_id: "u1",
+          unit_number: 1,
+          unit_title: "Finite Automata",
+          title: "DFA Minimization",
+          sequence_order: 2,
+          status: "in_progress",
+          difficulty: "hard",
+          marked_for_revision: true,
+          revision_count: 1,
+          last_interacted_at: "2026-01-01T00:00:00Z",
+          completed_at: null,
+        },
+      ],
+    });
+    vi.spyOn(api, "getNextLearningTopic").mockResolvedValue({
+      course_id: "c1",
+      recommended_topic: {
+        topic_id: "t2",
+        unit_id: "u1",
+        unit_number: 1,
+        unit_title: "Finite Automata",
+        title: "DFA Minimization",
+        sequence_order: 2,
+        status: "in_progress",
+        difficulty: "hard",
+        marked_for_revision: true,
+        revision_count: 1,
+        last_interacted_at: null,
+        completed_at: null,
+      },
+      reason: "continuation",
+      blocked_topics_count: 0,
+      revision_due_count: 1,
+    });
+    vi.spyOn(api, "listCourseNotes").mockResolvedValue([
+      {
+        id: "n1",
+        user_id: "user1",
+        course_id: "c1",
+        unit_id: null,
+        topic_id: "t2",
+        title: "Table Filling Trick",
+        content_md: "Split accepting states first.",
+        is_private: true,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+
+    render(<CourseProgressPanel courseId="c1" />);
+    await waitFor(() => {
+      expect(screen.getByText(/My Learning Progress/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Next: DFA Minimization/i)).toBeInTheDocument();
+    expect(screen.getByText(/Table Filling Trick/i)).toBeInTheDocument();
   });
 });

@@ -430,3 +430,57 @@ export interface DocumentReport {
   created_at: string;
   resolved_at: string | null;
 }
+
+export type TopicProgressStatus = "not_started" | "in_progress" | "completed";
+export type TopicDifficulty = "easy" | "medium" | "hard";
+
+export interface TopicProgressItem {
+  topic_id: string;
+  unit_id: string | null;
+  unit_number: number | null;
+  unit_title: string | null;
+  title: string;
+  sequence_order: number;
+  status: TopicProgressStatus;
+  difficulty: TopicDifficulty | null;
+  marked_for_revision: boolean;
+  revision_count: number;
+  last_interacted_at: string | null;
+  completed_at: string | null;
+}
+
+export interface CourseLearningProgress {
+  course_id: string;
+  last_studied_topic_id: string | null;
+  last_studied_topic_title: string | null;
+  last_studied_at: string | null;
+  stats: {
+    total_topics: number;
+    completed: number;
+    in_progress: number;
+    not_started: number;
+    marked_for_revision: number;
+  };
+  topics: TopicProgressItem[];
+}
+
+export interface NextTopicRecommendation {
+  course_id: string;
+  recommended_topic: TopicProgressItem | null;
+  reason: string | null;
+  blocked_topics_count: number;
+  revision_due_count: number;
+}
+
+export interface StudentNote {
+  id: string;
+  user_id: string;
+  course_id: string;
+  unit_id: string | null;
+  topic_id: string | null;
+  title: string;
+  content_md: string;
+  is_private: boolean;
+  created_at: string;
+  updated_at: string;
+}

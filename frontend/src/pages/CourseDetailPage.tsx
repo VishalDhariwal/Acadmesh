@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import { useAuth } from "@/app/auth-context";
 import { CourseHierarchyEditor } from "@/components/academic/CourseHierarchyEditor";
+import { CourseProgressPanel } from "@/components/academic/CourseProgressPanel";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -219,6 +220,8 @@ export function CourseDetailPage() {
           )}
         </CardContent>
       </Card>
+
+      <CourseProgressPanel courseId={course.id} />
 
       <CourseHierarchyEditor course={course} canManage={canManage} onRefresh={loadCourse} />
     </div>

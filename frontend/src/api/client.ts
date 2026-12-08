@@ -4,6 +4,7 @@ import type {
   Course,
   CourseContributor,
   CourseDetail,
+  CourseLearningProgress,
   CourseUnit,
   CourseVersion,
   DashboardSummary,
@@ -15,15 +16,19 @@ import type {
   DocumentUploadResponse,
   MCPTokenCreateResponse,
   MCPTokenItem,
+  NextTopicRecommendation,
   ProcessingJob,
   RetrievalQueryResponse,
   Semester,
+  StudentNote,
   StudentSummary,
   Subtopic,
   SystemSettings,
   TokenPairResponse,
   Topic,
+  TopicDifficulty,
   TopicPrerequisite,
+  TopicProgressStatus,
   University,
   User,
   VerificationQueueItem,
@@ -436,4 +441,35 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+
+  // Student Learning Progress & Private Notes
+  getCourseProgress: (courseId: string) =>
+    request<CourseLearningProgress>(`/courses/${courseId}/progress`),
+  updateTopicProgress: (
+    courseId: string,
+    topicId: string,
+    payload: {
+      status?: TopicProgressStatus;
+      difficulty?: TopicDifficulty;
+      marked_for_revision?: boolean;
+      confirm_explicit?: boolean;
+    },
+  ) =>
+    request(`/courses/${courseId}/topics/${topicId}/progress`, {
+      method: "PUT",
+      body: JSON.stringify({ confirm_explicit: true, ...payload }),
+    }),
+  getNextLearningTopic: (courseId: string) =>
+    request<NextTopicRecommendation>(`/courses/${courseId}/progress/next-topic`),
+  listCourseNotes: (courseId: string) => request<StudentNote[]>(`/courses/${courseId}/notes`),
+  createCourseNote: (
+    courseId: string,
+    payload: { topic_id?: string; title: string; content_md: string },
+  ) =>
+    request<StudentNote>(`/courses/${courseId}/notes`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteCourseNote: (noteId: string) =>
+    request<{ message: string }>(`/notes/${noteId}`, { method: "DELETE" }),
 };
