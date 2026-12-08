@@ -8,7 +8,15 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser
-from app.models.academic import Course, CourseUnit, Subtopic, Topic
+from app.models.academic import (
+    AcademicProgram,
+    AcademicYear,
+    Course,
+    CourseUnit,
+    Semester,
+    Subtopic,
+    Topic,
+)
 from app.models.documents import (
     Document,
     DocumentAsset,
@@ -133,10 +141,32 @@ async def _doc_to_read(db: AsyncSession, doc: Document) -> DocumentRead:
         )
         or 0
     )
+
+    course = await db.get(Course, doc.course_id)
+    program = (
+        await db.get(AcademicProgram, course.program_id) if course and course.program_id else None
+    )
+    semester = await db.get(Semester, course.semester_id) if course and course.semester_id else None
+    acad_year = (
+        await db.get(AcademicYear, semester.academic_year_id)
+        if semester and semester.academic_year_id
+        else None
+    )
+
     return DocumentRead(
         id=doc.id,
         university_id=doc.university_id,
         course_id=doc.course_id,
+        course_code=course.code if course else None,
+        course_title=course.title if course else None,
+        program_id=course.program_id if course else None,
+        program_name=program.name if program else None,
+        academic_year_id=semester.academic_year_id if semester else None,
+        academic_year_label=acad_year.label if acad_year else None,
+        semester_id=course.semester_id if course else None,
+        semester_label=semester.label if semester else None,
+        semester_number=semester.number if semester else None,
+        academic_session=course.academic_session if course else None,
         unit_id=doc.unit_id,
         topic_id=doc.topic_id,
         uploaded_by=doc.uploaded_by,
@@ -174,15 +204,66 @@ async def upload_course_document(
     content_type: str,
     unit_id: UUID | None = None,
     topic_id: UUID | None = None,
+    instructor_name: str | None = None,
+    course_section: str | None = None,
     attribution_author: str | None = None,
     attribution_source: str | None = None,
     license_type: str | None = None,
     visibility: str = "shared_course",
     permission_confirmed: bool = True,
+    expected_university_id: UUID | None = None,
+    expected_program_id: UUID | None = None,
+    expected_semester_id: UUID | None = None,
+    require_classified_course: bool = False,
+    classification_confirmed: bool = True,
     ip_address: str | None = None,
 ) -> DocumentUploadResponse:
-    """Stage 1: Validate upload, detect duplicates, store file via StorageBackend, enqueue job."""
+    """Stage 1: Validate upload & classification, detect duplicates, store file, enqueue job."""
     course, auto_approve = await _ensure_upload_permission(db, course_id, user)
+
+    if not classification_confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "CLASSIFICATION_CONFIRMATION_REQUIRED",
+                "message": "Confirm university, program, semester, and course before upload",
+            },
+        )
+    if expected_university_id is not None and expected_university_id != course.university_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "CLASSIFICATION_CONFLICT",
+                "message": "Selected course does not belong to the specified university",
+            },
+        )
+    if expected_program_id is not None and expected_program_id != course.program_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "CLASSIFICATION_CONFLICT",
+                "message": "Selected course does not match the specified academic program",
+            },
+        )
+    if expected_semester_id is not None and expected_semester_id != course.semester_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "CLASSIFICATION_CONFLICT",
+                "message": "Selected course does not match the specified semester",
+            },
+        )
+    if require_classified_course and (course.program_id is None or course.semester_id is None):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "COURSE_CLASSIFICATION_REQUIRED",
+                "message": (
+                    "Course must be assigned to an academic program and semester before "
+                    "uploading materials"
+                ),
+            },
+        )
 
     if visibility not in {"shared_course", "private_personal"}:
         raise HTTPException(
@@ -254,6 +335,8 @@ async def upload_course_document(
         file_size_bytes=validated.size_bytes,
         sha256_hash=validated.sha256_hash,
         content_type=content_type,
+        instructor_name=instructor_name.strip() if instructor_name else None,
+        course_section=course_section.strip() if course_section else None,
         attribution_author=attribution_author,
         attribution_source=attribution_source,
         license_type=license_type,
@@ -307,7 +390,13 @@ async def upload_course_document(
         action="document.uploaded",
         resource_type="document",
         resource_id=str(doc.id),
-        metadata={"course_id": str(course.id), "filename": filename, "content_type": content_type},
+        metadata={
+            "course_id": str(course.id),
+            "program_id": str(course.program_id) if course.program_id else None,
+            "semester_id": str(course.semester_id) if course.semester_id else None,
+            "filename": filename,
+            "content_type": content_type,
+        },
         ip_address=ip_address,
     )
     await db.commit()
@@ -427,6 +516,18 @@ async def download_document_bytes(
         and not await _can_view_unverified_course_docs(db, doc.course_id, user)
     ):
         raise _not_found("Document")
+
+    if doc.storage_backend == "package_processed":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "ORIGINAL_FILE_NOT_INCLUDED",
+                "message": (
+                    "This document was imported from a processed StudyOS course package "
+                    "without original binary files."
+                ),
+            },
+        )
 
     storage = get_storage_backend(doc.storage_backend)
     raw_bytes = await storage.get_bytes(db, storage_key=doc.storage_key)

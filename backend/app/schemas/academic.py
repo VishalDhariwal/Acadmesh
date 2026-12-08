@@ -255,7 +255,25 @@ class CourseRead(BaseModel):
 
 
 class CourseDetailRead(CourseRead):
+    university_name: str | None = None
+    embedding_model_name: str | None = None
+    embedding_dimension: int | None = None
+    mcp_available: bool = True
     units: list[CourseUnitRead] = []
+
+
+class CourseRequestCreate(BaseModel):
+    code: str = Field(min_length=2, max_length=64)
+    title: str = Field(min_length=2, max_length=255)
+    description: str | None = None
+    program_id: UUID
+    semester_id: UUID
+    academic_session: str | None = Field(default=None, max_length=64)
+    section: str | None = Field(default=None, max_length=64)
+
+
+class CourseRequestReview(BaseModel):
+    action: Literal["approve", "reject"]
 
 
 class CourseProcessingSummary(BaseModel):

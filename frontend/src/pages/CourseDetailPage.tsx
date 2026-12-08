@@ -10,7 +10,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Select } from "@/components/ui/input";
-import type { CourseDetail, RetrievalQueryResponse } from "@/types/api";
+import type {
+  CourseContributor,
+  CourseDetail,
+  DocumentItem,
+  RetrievalQueryResponse,
+} from "@/types/api";
 
 export function CourseDetailPage() {
   const { courseId } = useParams<{ courseId: string }>();
@@ -20,6 +25,8 @@ export function CourseDetailPage() {
   const canManage = hasAnyRole("super_admin", "admin", "contributor");
 
   const [course, setCourse] = useState<CourseDetail | null>(null);
+  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [contributors, setContributors] = useState<CourseContributor[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [queryText, setQueryText] = useState("");
@@ -32,8 +39,18 @@ export function CourseDetailPage() {
   const loadCourse = async () => {
     if (!courseId) return;
     try {
-      const data = await api.getCourseDetail(courseId);
+      const [data, docs] = await Promise.all([
+        api.getCourseDetail(courseId),
+        api.listCourseDocuments(courseId).catch(() => []),
+      ]);
       setCourse(data);
+      setDocuments(docs);
+      if (canManage) {
+        api
+          .listContributors(courseId)
+          .then(setContributors)
+          .catch(() => setContributors([]));
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load course details");
     } finally {
@@ -133,14 +150,85 @@ export function CourseDetailPage() {
 
       {error && <Alert variant="destructive">{error}</Alert>}
 
+      <Card>
+        <CardHeader>
+          <CardTitle>Course Metadata &amp; Classification</CardTitle>
+          <CardDescription>
+            Academic structure, processing model, MCP availability, documents, and contributors
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 text-sm">
+          <div>
+            <p className="text-xs text-muted-foreground">University</p>
+            <p className="font-medium">{course.university_name || "University Library"}</p>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground">Program &amp; Academic Year</p>
+            <p className="font-medium">
+              {[course.program_name || "Unassigned", course.academic_year_label]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground">Semester &amp; Session</p>
+            <p className="font-medium">
+              {[
+                course.semester_label || "Unassigned",
+                course.academic_session,
+                course.section ? `Sec ${course.section}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground">Embedding Model &amp; MCP</p>
+            <p className="font-medium">
+              {course.embedding_model_name || "BAAI/bge-small-en-v1.5"} (
+              {course.embedding_dimension || 384}d)
+            </p>
+            <Badge variant={course.mcp_available ? "success" : "secondary"} className="mt-1">
+              {course.mcp_available ? "MCP Available (/mcp)" : "MCP Unavailable (Draft)"}
+            </Badge>
+          </div>
+
+          <div className="sm:col-span-2 lg:col-span-4 border-t border-border pt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>
+              {course.unit_count} units · {course.topic_count} topics · {course.document_count}{" "}
+              documents
+            </span>
+            {contributors.length > 0 && (
+              <span>
+                Contributors:{" "}
+                <strong className="text-foreground">
+                  {contributors.map((c) => `${c.full_name} (${c.permission_level})`).join(", ")}
+                </strong>
+              </span>
+            )}
+          </div>
+
+          {documents.length > 0 && (
+            <div className="sm:col-span-2 lg:col-span-4 border-t border-border pt-3 space-y-1.5">
+              <p className="text-xs font-medium text-muted-foreground">
+                Course Documents ({documents.length})
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {documents.map((doc) => (
+                  <Badge key={doc.id} variant="outline" className="text-xs font-normal">
+                    {doc.title} ({doc.content_type} · {doc.latest_job_status || doc.verification_status})
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
       {course.description && (
         <Card>
           <CardHeader>
             <CardTitle>Course Description</CardTitle>
-            <CardDescription>
-              {course.unit_count} units · {course.topic_count} topics · {course.document_count}{" "}
-              documents
-            </CardDescription>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground">{course.description}</CardContent>
         </Card>

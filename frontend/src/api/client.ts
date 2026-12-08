@@ -260,6 +260,21 @@ export const api = {
   ) => request<Course>(`/courses/${courseId}`, { method: "PATCH", body: JSON.stringify(payload) }),
   deleteCourse: (courseId: string) =>
     request<{ message: string }>(`/courses/${courseId}`, { method: "DELETE" }),
+  requestCourse: (payload: {
+    code: string;
+    title: string;
+    description?: string;
+    program_id: string;
+    semester_id: string;
+    academic_session?: string;
+    section?: string;
+  }) => request<Course>("/courses/requests", { method: "POST", body: JSON.stringify(payload) }),
+  listCourseRequests: () => request<Course[]>("/courses/requests"),
+  reviewCourseRequest: (courseId: string, action: "approve" | "reject") =>
+    request<Course>(`/courses/requests/${courseId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ action }),
+    }),
 
   createUnit: (
     courseId: string,
@@ -337,9 +352,16 @@ export const api = {
       content_type: DocumentContentType;
       unit_id?: string;
       topic_id?: string;
+      instructor_name?: string;
+      course_section?: string;
       attribution_author?: string;
       attribution_source?: string;
       license_type?: string;
+      expected_university_id?: string;
+      expected_program_id?: string;
+      expected_semester_id?: string;
+      require_classified_course?: boolean;
+      classification_confirmed?: boolean;
     },
   ) => {
     const form = new FormData();
@@ -348,9 +370,20 @@ export const api = {
     if (payload.title) form.append("title", payload.title);
     if (payload.unit_id) form.append("unit_id", payload.unit_id);
     if (payload.topic_id) form.append("topic_id", payload.topic_id);
+    if (payload.instructor_name) form.append("instructor_name", payload.instructor_name);
+    if (payload.course_section) form.append("course_section", payload.course_section);
     if (payload.attribution_author) form.append("attribution_author", payload.attribution_author);
     if (payload.attribution_source) form.append("attribution_source", payload.attribution_source);
     if (payload.license_type) form.append("license_type", payload.license_type);
+    if (payload.expected_university_id)
+      form.append("expected_university_id", payload.expected_university_id);
+    if (payload.expected_program_id) form.append("expected_program_id", payload.expected_program_id);
+    if (payload.expected_semester_id)
+      form.append("expected_semester_id", payload.expected_semester_id);
+    if (payload.require_classified_course !== undefined)
+      form.append("require_classified_course", String(payload.require_classified_course));
+    if (payload.classification_confirmed !== undefined)
+      form.append("classification_confirmed", String(payload.classification_confirmed));
     return request<DocumentUploadResponse>(`/courses/${courseId}/documents`, {
       method: "POST",
       body: form,
@@ -515,4 +548,45 @@ export const api = {
     }),
   deleteCourseNote: (noteId: string) =>
     request<{ message: string }>(`/notes/${noteId}`, { method: "DELETE" }),
+
+  // Portable Course Packages
+  validateCoursePackage: (
+    packageFile: File,
+    opts?: { target_course_id?: string; create_course_if_missing?: boolean },
+  ) => {
+    const fd = new FormData();
+    fd.append("package_file", packageFile);
+    if (opts?.target_course_id) fd.append("target_course_id", opts.target_course_id);
+    if (opts?.create_course_if_missing !== undefined) {
+      fd.append("create_course_if_missing", String(opts.create_course_if_missing));
+    }
+    return request<import("@/types/api").PackageValidationResult>("/packages/validate", {
+      method: "POST",
+      body: fd,
+    });
+  },
+  importCoursePackage: (
+    packageFile: File,
+    opts?: {
+      target_course_id?: string;
+      create_course_if_missing?: boolean;
+      publish_now?: boolean;
+      version_label?: string;
+      changelog?: string;
+    },
+  ) => {
+    const fd = new FormData();
+    fd.append("package_file", packageFile);
+    if (opts?.target_course_id) fd.append("target_course_id", opts.target_course_id);
+    if (opts?.create_course_if_missing !== undefined) {
+      fd.append("create_course_if_missing", String(opts.create_course_if_missing));
+    }
+    if (opts?.publish_now !== undefined) fd.append("publish_now", String(opts.publish_now));
+    if (opts?.version_label) fd.append("version_label", opts.version_label);
+    if (opts?.changelog) fd.append("changelog", opts.changelog);
+    return request<import("@/types/api").PackageImportResult>("/packages/import", {
+      method: "POST",
+      body: fd,
+    });
+  },
 };

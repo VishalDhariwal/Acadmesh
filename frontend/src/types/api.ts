@@ -183,6 +183,10 @@ export interface Course {
 }
 
 export interface CourseDetail extends Course {
+  university_name?: string | null;
+  embedding_model_name?: string | null;
+  embedding_dimension?: number | null;
+  mcp_available?: boolean;
   units: CourseUnit[];
 }
 
@@ -306,6 +310,16 @@ export interface DocumentItem {
   id: string;
   university_id: string;
   course_id: string;
+  course_code?: string | null;
+  course_title?: string | null;
+  program_id?: string | null;
+  program_name?: string | null;
+  academic_year_id?: string | null;
+  academic_year_label?: string | null;
+  semester_id?: string | null;
+  semester_label?: string | null;
+  semester_number?: number | null;
+  academic_session?: string | null;
   unit_id: string | null;
   topic_id: string | null;
   uploaded_by: string | null;
@@ -316,6 +330,8 @@ export interface DocumentItem {
   file_size_bytes: number;
   sha256_hash: string;
   content_type: string;
+  instructor_name?: string | null;
+  course_section?: string | null;
   attribution_author: string | null;
   attribution_source: string | null;
   license_type: string | null;
@@ -546,4 +562,63 @@ export interface StudentNote {
   is_private: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface PackageValidationIssue {
+  code: string;
+  severity: "error" | "warning";
+  message: string;
+  details?: Record<string, unknown> | null;
+}
+
+export interface PackageEmbeddingProvenance {
+  provider: string;
+  model_name: string;
+  model_version: string;
+  dimension: number;
+  distance_metric: string;
+  normalize_embeddings: boolean;
+  pipeline_version: string;
+  chunking_config: Record<string, unknown>;
+}
+
+export interface PackageValidationResult {
+  valid: boolean;
+  schema_version: string | null;
+  package_id: string | null;
+  package_mode: "processed" | "full" | null;
+  course_code: string | null;
+  course_title: string | null;
+  university_slug: string | null;
+  program_code: string | null;
+  semester_number: number | null;
+  documents_count: number;
+  chunks_count: number;
+  embedding_provenance: PackageEmbeddingProvenance | null;
+  target_course_id: string | null;
+  course_exists: boolean;
+  will_create_course: boolean;
+  auto_publish_eligible: boolean;
+  issues: PackageValidationIssue[];
+  warnings: PackageValidationIssue[];
+}
+
+export interface PackageImportResult {
+  course_id: string;
+  course_code: string;
+  course_title: string;
+  course_version_id: string;
+  version_number: number;
+  version_label: string;
+  published: boolean;
+  package_id: string;
+  package_mode: "processed" | "full";
+  documents_imported: number;
+  chunks_imported: number;
+  assets_imported: number;
+  units_upserted: number;
+  topics_upserted: number;
+  embeddings_recomputed: number;
+  embeddings_imported: number;
+  warnings: PackageValidationIssue[];
 }

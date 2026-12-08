@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import CurrentUser
+from app.core.config import get_settings
 from app.models.academic import (
     AcademicProgram,
     AcademicYear,
@@ -23,7 +24,7 @@ from app.models.academic import (
     TopicPrerequisite,
     University,
 )
-from app.models.documents import Document, DocumentChunk, DocumentProcessingJob
+from app.models.documents import Document, DocumentChunk, DocumentProcessingJob, EmbeddingModel
 from app.models.users import CourseContributor, CourseEnrollment, User, UserRole
 from app.schemas.academic import (
     AcademicProgramCreate,
@@ -36,6 +37,7 @@ from app.schemas.academic import (
     CourseDetailRead,
     CourseProcessingSummary,
     CourseRead,
+    CourseRequestCreate,
     CourseUnitCreate,
     CourseUnitRead,
     CourseUnitUpdate,
@@ -327,7 +329,7 @@ async def _ensure_course_read_access(
     if contrib is not None:
         return course, is_enrolled
 
-    if not course.is_published:
+    if not course.is_published or course.approval_status != "approved":
         raise _not_found("Course")
 
     if course.access_policy == "invite_only" and not is_enrolled:
@@ -575,6 +577,17 @@ async def create_course(
         sem = await db.get(Semester, payload.semester_id)
         if sem is None:
             raise _not_found("Semester")
+        sem_prog = await db.get(AcademicProgram, sem.program_id)
+        if sem_prog is None or sem_prog.university_id != user.university_id:
+            raise _not_found("Semester")
+        if payload.program_id is not None and sem.program_id != payload.program_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail={
+                    "code": "SEMESTER_PROGRAM_MISMATCH",
+                    "message": "Selected semester does not belong to the specified program",
+                },
+            )
 
     course = Course(
         university_id=user.university_id,
@@ -681,9 +694,12 @@ async def get_course_detail(
                     )
                 )
 
+    uni = await db.get(University, course.university_id)
     program = await db.get(AcademicProgram, course.program_id) if course.program_id else None
     semester = await db.get(Semester, course.semester_id) if course.semester_id else None
     acad_year = await db.get(AcademicYear, semester.academic_year_id) if semester else None
+    active_model = await db.scalar(select(EmbeddingModel).where(EmbeddingModel.is_active.is_(True)))
+    settings = get_settings()
     doc_count = await db.scalar(
         select(func.count(Document.id)).where(
             Document.course_id == course.id, Document.is_deleted.is_(False)
@@ -729,6 +745,7 @@ async def get_course_detail(
     return CourseDetailRead(
         id=course.id,
         university_id=course.university_id,
+        university_name=uni.name if uni else None,
         program_id=course.program_id,
         semester_id=course.semester_id,
         program_name=program.name if program else None,
@@ -747,11 +764,248 @@ async def get_course_detail(
         access_policy=course.access_policy,
         is_published=course.is_published,
         active_version_id=course.active_version_id,
+        embedding_model_name=(
+            active_model.model_name if active_model else settings.embedding_model_name
+        ),
+        embedding_dimension=(
+            active_model.dimension if active_model else settings.embedding_dimension
+        ),
+        mcp_available=bool(course.is_published and course.approval_status == "approved"),
         unit_count=len(unit_reads),
         topic_count=len(all_topics),
         document_count=int(doc_count or 0),
         is_enrolled=is_enrolled,
         units=unit_reads,
+        created_at=course.created_at,
+        updated_at=course.updated_at,
+    )
+
+
+async def request_or_create_course(
+    db: AsyncSession,
+    *,
+    user: CurrentUser,
+    payload: CourseRequestCreate,
+    ip_address: str | None = None,
+) -> CourseRead:
+    """Allow contributors to request a missing course or admins to create one safely."""
+    prog = await db.get(AcademicProgram, payload.program_id)
+    if prog is None or prog.university_id != user.university_id:
+        raise _not_found("Academic program")
+
+    sem = await db.get(Semester, payload.semester_id)
+    if sem is None or sem.program_id != prog.id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "SEMESTER_PROGRAM_MISMATCH",
+                "message": "Selected semester does not belong to the specified program",
+            },
+        )
+    acad_year = await db.get(AcademicYear, sem.academic_year_id)
+
+    norm_code = payload.code.strip().upper()
+    norm_title = payload.title.strip()
+    existing = await db.scalar(
+        select(Course).where(
+            Course.university_id == user.university_id,
+            Course.semester_id == sem.id,
+            (
+                (func.upper(Course.code) == norm_code)
+                | (func.lower(Course.title) == norm_title.lower())
+            ),
+        )
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "EXISTING_COURSE_CONFLICT",
+                "message": (
+                    f"Course '{existing.code} — {existing.title}' already exists for {sem.label}. "
+                    "Select the existing course instead of creating a duplicate."
+                ),
+            },
+        )
+
+    is_admin = user.is_admin
+    course = Course(
+        university_id=user.university_id,
+        program_id=prog.id,
+        semester_id=sem.id,
+        code=norm_code,
+        title=norm_title,
+        slug=slugify(f"{norm_code}-{norm_title}"),
+        description=payload.description,
+        academic_session=payload.academic_session.strip() if payload.academic_session else None,
+        section=payload.section.strip() if payload.section else None,
+        approval_status="approved" if is_admin else "pending_review",
+        is_local_personal=False,
+        access_policy="university_open",
+        is_published=is_admin,
+        created_by=user.id,
+    )
+    db.add(course)
+    await db.flush()
+
+    version = CourseVersion(
+        course_id=course.id,
+        version_number=1,
+        label="v1.0",
+        status="published" if is_admin else "draft",
+        published_by=user.id if is_admin else None,
+    )
+    db.add(version)
+    await db.flush()
+    course.active_version_id = version.id
+
+    if not is_admin:
+        db.add(
+            CourseContributor(
+                course_id=course.id,
+                user_id=user.id,
+                permission_level="uploader",
+                assigned_by=user.id,
+            )
+        )
+
+    await record_audit_log(
+        db,
+        actor_user_id=user.id,
+        action="course.created" if is_admin else "course.requested",
+        resource_type="course",
+        resource_id=str(course.id),
+        metadata={"code": course.code, "approval_status": course.approval_status},
+        ip_address=ip_address,
+    )
+    await db.commit()
+    await db.refresh(course)
+    return CourseRead(
+        id=course.id,
+        university_id=course.university_id,
+        program_id=course.program_id,
+        semester_id=course.semester_id,
+        program_name=prog.name,
+        semester_label=sem.label,
+        semester_number=sem.number,
+        academic_year_id=sem.academic_year_id,
+        academic_year_label=acad_year.label if acad_year else None,
+        code=course.code,
+        title=course.title,
+        slug=course.slug,
+        description=course.description,
+        academic_session=course.academic_session,
+        section=course.section,
+        approval_status=course.approval_status,
+        is_local_personal=course.is_local_personal,
+        access_policy=course.access_policy,
+        is_published=course.is_published,
+        active_version_id=course.active_version_id,
+        created_at=course.created_at,
+        updated_at=course.updated_at,
+    )
+
+
+async def list_course_requests(db: AsyncSession, *, university_id: UUID) -> list[CourseRead]:
+    rows = list(
+        await db.scalars(
+            select(Course)
+            .where(
+                Course.university_id == university_id, Course.approval_status == "pending_review"
+            )
+            .order_by(Course.created_at.desc())
+        )
+    )
+    out: list[CourseRead] = []
+    for c in rows:
+        prog = await db.get(AcademicProgram, c.program_id) if c.program_id else None
+        sem = await db.get(Semester, c.semester_id) if c.semester_id else None
+        yr = await db.get(AcademicYear, sem.academic_year_id) if sem else None
+        out.append(
+            CourseRead(
+                id=c.id,
+                university_id=c.university_id,
+                program_id=c.program_id,
+                semester_id=c.semester_id,
+                program_name=prog.name if prog else None,
+                semester_label=sem.label if sem else None,
+                semester_number=sem.number if sem else None,
+                academic_year_id=sem.academic_year_id if sem else None,
+                academic_year_label=yr.label if yr else None,
+                code=c.code,
+                title=c.title,
+                slug=c.slug,
+                description=c.description,
+                academic_session=c.academic_session,
+                section=c.section,
+                approval_status=c.approval_status,
+                is_local_personal=c.is_local_personal,
+                access_policy=c.access_policy,
+                is_published=c.is_published,
+                active_version_id=c.active_version_id,
+                created_at=c.created_at,
+                updated_at=c.updated_at,
+            )
+        )
+    return out
+
+
+async def review_course_request(
+    db: AsyncSession,
+    *,
+    course_id: UUID,
+    actor: CurrentUser,
+    action: Literal["approve", "reject"],
+    ip_address: str | None = None,
+) -> CourseRead:
+    course = await db.get(Course, course_id)
+    if course is None or course.university_id != actor.university_id:
+        raise _not_found("Course")
+    course.approval_status = "approved" if action == "approve" else "rejected"
+    if action == "approve":
+        course.is_published = True
+        if course.active_version_id is not None:
+            ver = await db.get(CourseVersion, course.active_version_id)
+            if ver is not None:
+                ver.status = "published"
+                ver.published_by = actor.id
+    else:
+        course.is_published = False
+
+    await record_audit_log(
+        db,
+        actor_user_id=actor.id,
+        action=f"course.request_{action}d",
+        resource_type="course",
+        resource_id=str(course.id),
+        ip_address=ip_address,
+    )
+    await db.commit()
+    await db.refresh(course)
+    prog = await db.get(AcademicProgram, course.program_id) if course.program_id else None
+    sem = await db.get(Semester, course.semester_id) if course.semester_id else None
+    yr = await db.get(AcademicYear, sem.academic_year_id) if sem else None
+    return CourseRead(
+        id=course.id,
+        university_id=course.university_id,
+        program_id=course.program_id,
+        semester_id=course.semester_id,
+        program_name=prog.name if prog else None,
+        semester_label=sem.label if sem else None,
+        semester_number=sem.number if sem else None,
+        academic_year_id=sem.academic_year_id if sem else None,
+        academic_year_label=yr.label if yr else None,
+        code=course.code,
+        title=course.title,
+        slug=course.slug,
+        description=course.description,
+        academic_session=course.academic_session,
+        section=course.section,
+        approval_status=course.approval_status,
+        is_local_personal=course.is_local_personal,
+        access_policy=course.access_policy,
+        is_published=course.is_published,
+        active_version_id=course.active_version_id,
         created_at=course.created_at,
         updated_at=course.updated_at,
     )

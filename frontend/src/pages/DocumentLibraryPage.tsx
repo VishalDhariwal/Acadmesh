@@ -32,7 +32,7 @@ export function DocumentLibraryPage() {
 
   useEffect(() => {
     api
-      .listCourses()
+      .listCourses({ scope: "all_semesters" })
       .then((list) => {
         setCourses(list);
         if (list[0]) setCourseId(list[0].id);
@@ -150,7 +150,7 @@ export function DocumentLibraryPage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                    <th className="py-2 pr-3">Title</th>
+                    <th className="py-2 pr-3">Title &amp; Classification</th>
                     <th className="py-2 pr-3">Type</th>
                     <th className="py-2 pr-3">Ingestion</th>
                     <th className="py-2 pr-3">Verification</th>
@@ -166,7 +166,21 @@ export function DocumentLibraryPage() {
                         <div className="font-medium">{d.title}</div>
                         <div className="text-xs text-muted-foreground">
                           {d.original_filename} · {(d.file_size_bytes / 1024).toFixed(1)} KB
+                          {d.instructor_name ? ` · ${d.instructor_name}` : ""}
                         </div>
+                        {(d.program_name || d.semester_label || d.academic_session) && (
+                          <div className="text-[11px] text-muted-foreground mt-0.5">
+                            {[
+                              d.course_code,
+                              d.program_name,
+                              d.academic_year_label,
+                              d.semester_label,
+                              d.academic_session,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 pr-3">
                         <Badge variant="outline">{d.content_type}</Badge>

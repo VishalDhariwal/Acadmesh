@@ -67,6 +67,16 @@ class DocumentRead(BaseModel):
     id: UUID
     university_id: UUID
     course_id: UUID
+    course_code: str | None = None
+    course_title: str | None = None
+    program_id: UUID | None = None
+    program_name: str | None = None
+    academic_year_id: UUID | None = None
+    academic_year_label: str | None = None
+    semester_id: UUID | None = None
+    semester_label: str | None = None
+    semester_number: int | None = None
+    academic_session: str | None = None
     unit_id: UUID | None
     topic_id: UUID | None
     uploaded_by: UUID | None

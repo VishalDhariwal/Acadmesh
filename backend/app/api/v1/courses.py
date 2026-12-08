@@ -12,6 +12,8 @@ from app.schemas.academic import (
     CourseCreate,
     CourseDetailRead,
     CourseRead,
+    CourseRequestCreate,
+    CourseRequestReview,
     CourseUnitCreate,
     CourseUnitRead,
     CourseUnitUpdate,
@@ -60,6 +62,43 @@ async def create_course(
 ) -> CourseRead:
     return await academic_service.create_course(
         db, user=current_user, payload=payload, ip_address=get_client_ip(request)
+    )
+
+
+@router.get("/courses/requests", response_model=list[CourseRead])
+async def list_course_requests(
+    current_user: CurrentUser = Depends(require_roles("super_admin", "admin")),
+    db: AsyncSession = Depends(get_db),
+) -> list[CourseRead]:
+    return await academic_service.list_course_requests(db, university_id=current_user.university_id)
+
+
+@router.post("/courses/requests", response_model=CourseRead, status_code=status.HTTP_201_CREATED)
+async def request_or_create_course(
+    payload: CourseRequestCreate,
+    request: Request,
+    current_user: CurrentUser = Depends(require_roles("super_admin", "admin", "contributor")),
+    db: AsyncSession = Depends(get_db),
+) -> CourseRead:
+    return await academic_service.request_or_create_course(
+        db, user=current_user, payload=payload, ip_address=get_client_ip(request)
+    )
+
+
+@router.patch("/courses/requests/{course_id}", response_model=CourseRead)
+async def review_course_request(
+    course_id: UUID,
+    payload: CourseRequestReview,
+    request: Request,
+    current_user: CurrentUser = Depends(require_roles("super_admin", "admin")),
+    db: AsyncSession = Depends(get_db),
+) -> CourseRead:
+    return await academic_service.review_course_request(
+        db,
+        course_id=course_id,
+        actor=current_user,
+        action=payload.action,
+        ip_address=get_client_ip(request),
     )
 
 

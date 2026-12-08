@@ -1,12 +1,13 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { api } from "@/api/client";
 import { AuthProvider } from "@/app/auth-context";
 import { AppRoutes } from "@/App";
 import { CourseHierarchyEditor } from "@/components/academic/CourseHierarchyEditor";
 import { CourseProgressPanel } from "@/components/academic/CourseProgressPanel";
 import { CourseContributorsPage } from "@/pages/CourseContributorsPage";
+import { CourseDetailPage } from "@/pages/CourseDetailPage";
 import { CoursesPage } from "@/pages/CoursesPage";
 import { IngestionStatusPage } from "@/pages/IngestionStatusPage";
 import { MCPConfigPage } from "@/pages/MCPConfigPage";
@@ -510,5 +511,83 @@ describe("StudyOS Frontend Phase 1", () => {
     });
     expect(screen.getByText(/Third Year/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Recompute from Batch & Session/i })).toBeInTheDocument();
+  });
+
+  it("renders UploadDocumentsPage guided academic classification and CourseDetailPage metadata", async () => {
+    vi.spyOn(api, "getUniversity").mockResolvedValue({
+      id: "u1",
+      name: "Bennett University",
+      slug: "bennett-university",
+      email_domains: ["bennett.edu.in"],
+      is_active: true,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    });
+    vi.spyOn(api, "listPrograms").mockResolvedValue([]);
+    vi.spyOn(api, "listAcademicYears").mockResolvedValue([]);
+    vi.spyOn(api, "listSemesters").mockResolvedValue([]);
+    vi.spyOn(api, "listCourses").mockResolvedValue([]);
+    vi.spyOn(api, "listCourseDocuments").mockResolvedValue([]);
+    vi.spyOn(api, "getCourseDetail").mockResolvedValue({
+      id: "c1",
+      university_id: "u1",
+      university_name: "Bennett University",
+      program_id: "p1",
+      semester_id: "s5",
+      program_name: "B.Tech CSE",
+      academic_year_label: "2026-27",
+      semester_label: "Semester 5",
+      academic_session: "Monsoon 2026",
+      embedding_model_name: "BAAI/bge-small-en-v1.5",
+      embedding_dimension: 384,
+      mcp_available: true,
+      code: "CS301",
+      title: "Automata Theory",
+      slug: "cs301",
+      description: "Automata",
+      access_policy: "university_open",
+      is_published: true,
+      active_version_id: null,
+      unit_count: 2,
+      topic_count: 4,
+      document_count: 1,
+      is_enrolled: true,
+      units: [],
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    });
+
+    render(
+      <MemoryRouter>
+        <UploadDocumentsPage />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/Step 1: Academic Classification & Course Selection/i)).toBeInTheDocument();
+    });
+    expect(screen.getByLabelText(/Professor \/ Course Instructor/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Course Not Listed\? Request \/ Create/i })).toBeInTheDocument();
+    expect(
+      screen.getByText(/Import Pre-Processed StudyOS Course Package/i),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Validate Package/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Import Package \(Zero Recompute\)/i }),
+    ).toBeInTheDocument();
+
+    render(
+      <MemoryRouter initialEntries={["/courses/c1"]}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/courses/:courseId" element={<CourseDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/Course Metadata & Classification/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/MCP Available/i)).toBeInTheDocument();
+    expect(screen.getByText(/Monsoon 2026/i)).toBeInTheDocument();
   });
 });

@@ -41,6 +41,29 @@ _OUTLINE_RE = re.compile(
 
 
 @dataclass(frozen=True)
+class HierarchyUnitNode:
+    id: UUID
+    unit_number: int | None
+    title: str
+
+
+@dataclass(frozen=True)
+class HierarchyTopicNode:
+    id: UUID
+    unit_id: UUID | None
+    title: str
+    description: str | None = None
+    title_embedding: list[float] | None = None
+
+
+@dataclass(frozen=True)
+class HierarchySubtopicNode:
+    id: UUID
+    topic_id: UUID
+    title: str
+
+
+@dataclass(frozen=True)
 class StructuredAnnotation:
     unit_id: UUID | None
     topic_id: UUID | None
@@ -81,33 +104,25 @@ def _cosine_sim(a: list[float], b: list[float]) -> float:
     return dot / (norm_a * norm_b)
 
 
-async def structure_sections(
-    db: AsyncSession,
+def structure_sections_in_memory(
     *,
-    course_id: UUID,
     sections: list[ExtractedSection],
+    units: list[HierarchyUnitNode],
+    topics: list[HierarchyTopicNode],
+    subtopics: list[HierarchySubtopicNode],
     doc_unit_id: UUID | None,
     doc_topic_id: UUID | None,
     doc_content_type: str,
     embedder: EmbeddingProvider,
 ) -> list[StructuredAnnotation]:
-    """Identify unit, topic, subtopic, and pedagogical_type for each extracted section."""
+    """Match extracted sections against an in-memory unit/topic/subtopic hierarchy."""
     if not sections:
         return []
-
-    units = list(await db.scalars(select(CourseUnit).where(CourseUnit.course_id == course_id)))
-    topics = list(await db.scalars(select(Topic).where(Topic.course_id == course_id)))
-    topic_ids = [t.id for t in topics]
-    subtopics = (
-        list(await db.scalars(select(Subtopic).where(Subtopic.topic_id.in_(topic_ids))))
-        if topic_ids
-        else []
-    )
 
     unit_by_number = {u.unit_number: u for u in units if u.unit_number is not None}
     topic_by_id = {t.id: t for t in topics}
 
-    # Ensure topics have cached title_embedding matching active dimension for semantic matching
+    resolved_topic_embeddings: dict[UUID, list[float]] = {}
     topics_needing_embed = [
         t
         for t in topics
@@ -120,10 +135,12 @@ async def structure_sections(
         ]
         title_vecs = embedder.embed_documents(titles_for_embed)
         for topic_obj, vec in zip(topics_needing_embed, title_vecs, strict=True):
-            topic_obj.title_embedding = vec
-        await db.flush()
+            resolved_topic_embeddings[topic_obj.id] = vec
 
-    # Batch-embed section headers + lead snippet for semantic matching against course topics
+    for t in topics:
+        if t.id not in resolved_topic_embeddings and t.title_embedding is not None:
+            resolved_topic_embeddings[t.id] = list(t.title_embedding)
+
     section_queries = [f"{s.heading_path or s.title}. {s.text[:240]}" for s in sections]
     section_vecs = embedder.embed_documents(section_queries) if topics else [[] for _ in sections]
 
@@ -148,9 +165,8 @@ async def structure_sections(
             except ValueError:
                 pass
 
-        # Direct title substring match on topics/subtopics
         lowered_sec = f"{sec.title}\n{sec.text[:400]}".lower()
-        exact_topic_hit: Topic | None = None
+        exact_topic_hit: HierarchyTopicNode | None = None
         for t in topics:
             if len(t.title) >= 4 and t.title.lower() in lowered_sec:
                 exact_topic_hit = t
@@ -163,12 +179,12 @@ async def structure_sections(
             confidence = 0.92
             method = "topic_title_match"
         elif topics and sec_vec:
-            # Semantic fallback using local BGE embeddings
             best_score = -1.0
-            best_topic: Topic | None = None
+            best_topic: HierarchyTopicNode | None = None
             for t in topics:
-                if t.title_embedding is not None:
-                    score = _cosine_sim(sec_vec, list(t.title_embedding))
+                t_emb = resolved_topic_embeddings.get(t.id)
+                if t_emb is not None:
+                    score = _cosine_sim(sec_vec, t_emb)
                     if score > best_score:
                         best_score = score
                         best_topic = t
@@ -179,7 +195,6 @@ async def structure_sections(
                 confidence = round(float(best_score), 3)
                 method = "semantic_embedding"
 
-        # Match subtopics under resolved topic
         if matched_topic_id is not None:
             for st in subtopics:
                 if st.topic_id == matched_topic_id and st.title.lower() in lowered_sec:
@@ -200,3 +215,67 @@ async def structure_sections(
         )
 
     return annotations
+
+
+async def structure_sections(
+    db: AsyncSession,
+    *,
+    course_id: UUID,
+    sections: list[ExtractedSection],
+    doc_unit_id: UUID | None,
+    doc_topic_id: UUID | None,
+    doc_content_type: str,
+    embedder: EmbeddingProvider,
+) -> list[StructuredAnnotation]:
+    """Identify unit, topic, subtopic, and pedagogical_type for each extracted section."""
+    if not sections:
+        return []
+
+    units = list(await db.scalars(select(CourseUnit).where(CourseUnit.course_id == course_id)))
+    topics = list(await db.scalars(select(Topic).where(Topic.course_id == course_id)))
+    topic_ids = [t.id for t in topics]
+    subtopics = (
+        list(await db.scalars(select(Subtopic).where(Subtopic.topic_id.in_(topic_ids))))
+        if topic_ids
+        else []
+    )
+
+    topics_needing_embed = [
+        t
+        for t in topics
+        if t.title_embedding is None or len(t.title_embedding) != embedder.dimension
+    ]
+    if topics_needing_embed:
+        titles_for_embed = [
+            f"{t.title}. {t.description}" if t.description else t.title
+            for t in topics_needing_embed
+        ]
+        title_vecs = embedder.embed_documents(titles_for_embed)
+        for topic_obj, vec in zip(topics_needing_embed, title_vecs, strict=True):
+            topic_obj.title_embedding = vec
+        await db.flush()
+
+    return structure_sections_in_memory(
+        sections=sections,
+        units=[
+            HierarchyUnitNode(id=u.id, unit_number=u.unit_number, title=u.title) for u in units
+        ],
+        topics=[
+            HierarchyTopicNode(
+                id=t.id,
+                unit_id=t.unit_id,
+                title=t.title,
+                description=t.description,
+                title_embedding=list(t.title_embedding) if t.title_embedding is not None else None,
+            )
+            for t in topics
+        ],
+        subtopics=[
+            HierarchySubtopicNode(id=st.id, topic_id=st.topic_id, title=st.title)
+            for st in subtopics
+        ],
+        doc_unit_id=doc_unit_id,
+        doc_topic_id=doc_topic_id,
+        doc_content_type=doc_content_type,
+        embedder=embedder,
+    )
