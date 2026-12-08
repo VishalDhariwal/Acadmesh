@@ -296,3 +296,65 @@ export interface DocumentChunk {
   source_metadata: Record<string, unknown>;
   created_at: string;
 }
+
+export interface RetrievalCitation {
+  chunk_id: string;
+  document_id: string;
+  document_title: string;
+  content_type: string;
+  attribution_author: string | null;
+  course: { id: string; code: string; title: string };
+  unit: { id: string; unit_number: number | null; title: string } | null;
+  topic: { id: string; title: string } | null;
+  page_number: number | null;
+  slide_number: number | null;
+  lecture_number: number | null;
+  heading_path: string | null;
+  asset_ids: string[];
+}
+
+export interface RetrievalResultItem {
+  chunk_id: string;
+  text: string;
+  pedagogical_type: string;
+  token_count: number;
+  is_adjacent_expansion: boolean;
+  citation: RetrievalCitation;
+  scores: {
+    vector_score: number | null;
+    vector_rank: number | null;
+    fts_score: number | null;
+    fts_rank: number | null;
+    rrf_score: number;
+    rerank_score: number | null;
+    final_score: number;
+  };
+}
+
+export interface RetrievalQueryResponse {
+  course_id: string;
+  query: string;
+  detected_intent: string;
+  intent_confidence: number;
+  mode: string;
+  reranked: boolean;
+  truncated_by_budget: boolean;
+  total_returned: number;
+  topic_context: {
+    topic_id: string;
+    title: string;
+    unit_title: string | null;
+    summary_text: string | null;
+    subtopics: string[];
+    prerequisites: Array<{ id: string; title: string }>;
+  } | null;
+  results: RetrievalResultItem[];
+  timing: {
+    embed_ms: number;
+    vector_ms: number;
+    fts_ms: number;
+    rerank_ms: number;
+    total_ms: number;
+    cache_hit: boolean;
+  };
+}

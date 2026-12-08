@@ -11,6 +11,7 @@ import type {
   DocumentItem,
   DocumentUploadResponse,
   ProcessingJob,
+  RetrievalQueryResponse,
   Semester,
   StudentSummary,
   Subtopic,
@@ -356,4 +357,17 @@ export const api = {
   },
   retryIngestionJob: (jobId: string) =>
     request<ProcessingJob>(`/ingestion/jobs/${jobId}/retry`, { method: "POST" }),
+
+  // Retrieval
+  queryRetrieval: (payload: {
+    course_id: string;
+    query: string;
+    top_k?: number;
+    mode?: "hybrid" | "vector_only" | "fts_only";
+    rerank?: boolean;
+  }) =>
+    request<RetrievalQueryResponse>("/retrieval/query", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

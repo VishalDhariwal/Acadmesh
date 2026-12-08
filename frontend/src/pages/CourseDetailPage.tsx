@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { ArrowLeft, Trash2 } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { ArrowLeft, Search, Trash2 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import { useAuth } from "@/app/auth-context";
@@ -8,7 +8,8 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import type { CourseDetail } from "@/types/api";
+import { Input, Select } from "@/components/ui/input";
+import type { CourseDetail, RetrievalQueryResponse } from "@/types/api";
 
 export function CourseDetailPage() {
   const { courseId } = useParams<{ courseId: string }>();
@@ -20,6 +21,12 @@ export function CourseDetailPage() {
   const [course, setCourse] = useState<CourseDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [queryText, setQueryText] = useState("");
+  const [retrievalMode, setRetrievalMode] = useState<"hybrid" | "vector_only" | "fts_only">(
+    "hybrid",
+  );
+  const [retrievalRes, setRetrievalRes] = useState<RetrievalQueryResponse | null>(null);
+  const [searching, setSearching] = useState(false);
 
   const loadCourse = async () => {
     if (!courseId) return;
@@ -54,6 +61,26 @@ export function CourseDetailPage() {
       navigate("/courses");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to delete course");
+    }
+  };
+
+  const handleTestRetrieval = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!course || !queryText.trim()) return;
+    setError(null);
+    setSearching(true);
+    try {
+      const res = await api.queryRetrieval({
+        course_id: course.id,
+        query: queryText.trim(),
+        mode: retrievalMode,
+        top_k: 5,
+      });
+      setRetrievalRes(res);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Retrieval query failed");
+    } finally {
+      setSearching(false);
     }
   };
 
@@ -117,6 +144,81 @@ export function CourseDetailPage() {
           <CardContent className="text-sm text-muted-foreground">{course.description}</CardContent>
         </Card>
       )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Hybrid Retrieval Inspector</CardTitle>
+          <CardDescription>
+            Test semantic vector + PostgreSQL FTS + RRF ranking and strict citations against indexed materials
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <form onSubmit={handleTestRetrieval} className="flex flex-col sm:flex-row gap-2">
+            <Input
+              placeholder="e.g. Explain DFA minimization using my professor's notes"
+              value={queryText}
+              onChange={(e) => setQueryText(e.target.value)}
+            />
+            <Select
+              className="sm:w-40"
+              value={retrievalMode}
+              onChange={(e) =>
+                setRetrievalMode(e.target.value as "hybrid" | "vector_only" | "fts_only")
+              }
+            >
+              <option value="hybrid">Hybrid (RRF)</option>
+              <option value="vector_only">Vector Only</option>
+              <option value="fts_only">FTS Only</option>
+            </Select>
+            <Button type="submit" disabled={searching || !queryText.trim()}>
+              <Search className="h-4 w-4" />
+              {searching ? "Searching..." : "Query"}
+            </Button>
+          </form>
+
+          {retrievalRes && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <Badge variant="secondary">Intent: {retrievalRes.detected_intent}</Badge>
+                <Badge variant="outline">Returned: {retrievalRes.total_returned}</Badge>
+                <Badge variant="outline">Total: {retrievalRes.timing.total_ms} ms</Badge>
+                {retrievalRes.timing.cache_hit && <Badge variant="success">Embedding Cached</Badge>}
+              </div>
+              {retrievalRes.results.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No matching chunks found in approved documents for this course.
+                </p>
+              ) : (
+                retrievalRes.results.map((item) => (
+                  <div key={item.chunk_id} className="rounded-md border border-border p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="secondary">{item.citation.document_title}</Badge>
+                        {item.citation.slide_number && (
+                          <Badge variant="outline">Slide {item.citation.slide_number}</Badge>
+                        )}
+                        {item.citation.page_number && (
+                          <Badge variant="outline">Page {item.citation.page_number}</Badge>
+                        )}
+                        <Badge variant="outline">{item.pedagogical_type}</Badge>
+                        {item.citation.unit && (
+                          <Badge variant="outline">
+                            Unit {item.citation.unit.unit_number ?? ""}: {item.citation.unit.title}
+                          </Badge>
+                        )}
+                      </div>
+                      <span className="text-muted-foreground">
+                        RRF {item.scores.rrf_score.toFixed(4)}
+                      </span>
+                    </div>
+                    <p className="text-xs whitespace-pre-wrap leading-relaxed">{item.text}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <CourseHierarchyEditor course={course} canManage={canManage} onRefresh={loadCourse} />
     </div>
