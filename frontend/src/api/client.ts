@@ -10,6 +10,8 @@ import type {
   DocumentDetail,
   DocumentItem,
   DocumentUploadResponse,
+  MCPTokenCreateResponse,
+  MCPTokenItem,
   ProcessingJob,
   RetrievalQueryResponse,
   Semester,
@@ -370,4 +372,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  // MCP Tokens
+  listMcpTokens: () => request<MCPTokenItem[]>("/mcp-tokens"),
+  createMcpToken: (payload: { name: string; scopes: string[]; expires_in_days?: number }) =>
+    request<MCPTokenCreateResponse>("/mcp-tokens", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  revokeMcpToken: (tokenId: string) =>
+    request<{ message: string }>(`/mcp-tokens/${tokenId}`, { method: "DELETE" }),
 };

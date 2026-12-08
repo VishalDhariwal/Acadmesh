@@ -6,6 +6,7 @@ import { AuthProvider } from "@/app/auth-context";
 import { AppRoutes } from "@/App";
 import { CourseHierarchyEditor } from "@/components/academic/CourseHierarchyEditor";
 import { IngestionStatusPage } from "@/pages/IngestionStatusPage";
+import { MCPConfigPage } from "@/pages/MCPConfigPage";
 import { UploadDocumentsPage } from "@/pages/UploadDocumentsPage";
 import type { CourseDetail } from "@/types/api";
 
@@ -187,5 +188,40 @@ describe("StudyOS Frontend Phase 1", () => {
       expect(screen.getByText(/Automata Lecture 3/i)).toBeInTheDocument();
     });
     expect(screen.getByRole("button", { name: /Retry/i })).toBeInTheDocument();
+  });
+
+  it("renders MCPConfigPage and generates a token", async () => {
+    vi.spyOn(api, "listMcpTokens").mockResolvedValue([]);
+    vi.spyOn(api, "createMcpToken").mockResolvedValue({
+      raw_token: "stu_live_test_secret_12345",
+      token: {
+        id: "t1",
+        name: "Cursor Laptop",
+        token_prefix: "stu_live_test_s",
+        scopes: ["mcp:read", "mcp:progress"],
+        last_used_at: null,
+        expires_at: null,
+        revoked_at: null,
+        created_at: "2026-01-01T00:00:00Z",
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <MCPConfigPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Generate MCP Access Token/i)).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByLabelText(/Client \/ Device Name/i), {
+      target: { value: "Cursor Laptop" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Generate Token/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/^stu_live_test_secret_12345$/i)).toBeInTheDocument();
+    });
   });
 });

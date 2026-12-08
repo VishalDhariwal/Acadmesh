@@ -59,7 +59,15 @@ class Settings(BaseSettings):
     local_storage_path: str = "./storage/documents"
     max_upload_mb: int = Field(default=50, ge=1, le=500)
 
-    @field_validator("cors_origins", "allowed_email_domains", mode="before")
+    public_base_url: str = "http://localhost:8000"
+    mcp_stateless_http: bool = True
+    mcp_allowed_hosts: Annotated[list[str], NoDecode] = [
+        "localhost:*",
+        "127.0.0.1:*",
+        "testserver",
+    ]
+
+    @field_validator("cors_origins", "allowed_email_domains", "mcp_allowed_hosts", mode="before")
     @classmethod
     def _parse_csv_list(cls, value: object) -> list[str]:
         if value is None or value == "":

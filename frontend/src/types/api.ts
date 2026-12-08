@@ -358,3 +358,19 @@ export interface RetrievalQueryResponse {
     cache_hit: boolean;
   };
 }
+
+export interface MCPTokenItem {
+  id: string;
+  name: string;
+  token_prefix: string;
+  scopes: string[];
+  last_used_at: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface MCPTokenCreateResponse {
+  token: MCPTokenItem;
+  raw_token: string;
+}

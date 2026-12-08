@@ -8,33 +8,37 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.v1.mcp_auth import oauth_wellknown_router
 from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
 from app.core.logging import configure_logging
+from app.mcp.server import create_mcp_asgi_app, create_mcp_server
 from app.services.auth_service import ensure_default_university
 
 logger = logging.getLogger(__name__)
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI):
-    settings = get_settings()
-    configure_logging(settings.log_level)
-    try:
-        async with AsyncSessionLocal() as db:
-            await ensure_default_university(db)
-    except Exception as exc:
-        logger.warning("Default university bootstrap skipped on startup: %s", exc)
-    yield
-
-
 def create_app() -> FastAPI:
     settings = get_settings()
+    mcp_server = create_mcp_server()
+    mcp_asgi_app = create_mcp_asgi_app(mcp_server)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        configure_logging(settings.log_level)
+        try:
+            async with AsyncSessionLocal() as db:
+                await ensure_default_university(db)
+        except Exception as exc:
+            logger.warning("Default university bootstrap skipped on startup: %s", exc)
+        async with mcp_server.session_manager.run():
+            yield
+
     app = FastAPI(
         title="StudyOS API",
         version="0.1.0",
-        description="Academic Knowledge Infrastructure Backend & Dashboard API",
+        description="Academic Knowledge Infrastructure Backend & Remote MCP Server",
         lifespan=lifespan,
     )
 
@@ -74,6 +78,8 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(api_router)
+    app.include_router(oauth_wellknown_router)
+    app.mount("/", mcp_asgi_app)
     return app
 
 

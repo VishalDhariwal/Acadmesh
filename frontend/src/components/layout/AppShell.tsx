@@ -29,7 +29,7 @@ const NAV_ITEMS = [
   { to: "/ingestion", label: "Ingestion Status", icon: Activity },
   { to: "/contributors", label: "Course Contributors", icon: UserCheck, phase: "Phase 5" },
   { to: "/students", label: "Student Management", icon: Users, adminOnly: true },
-  { to: "/mcp", label: "MCP Configuration", icon: PlugZap, phase: "Phase 4" },
+  { to: "/mcp", label: "MCP Configuration", icon: PlugZap },
   { to: "/settings", label: "System Settings", icon: Settings, adminOnly: true },
 ];
 

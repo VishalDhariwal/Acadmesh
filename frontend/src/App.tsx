@@ -10,6 +10,7 @@ import { DocumentLibraryPage } from "@/pages/DocumentLibraryPage";
 import { HierarchyPage } from "@/pages/HierarchyPage";
 import { IngestionStatusPage } from "@/pages/IngestionStatusPage";
 import { LoginPage } from "@/pages/LoginPage";
+import { MCPConfigPage } from "@/pages/MCPConfigPage";
 import { PhasePlaceholderPage } from "@/pages/PhasePlaceholderPage";
 import { RegisterPage } from "@/pages/RegisterPage";
 import { SettingsPage } from "@/pages/SettingsPage";
@@ -74,16 +75,7 @@ export function AppRoutes() {
             </AdminRoute>
           }
         />
-        <Route
-          path="/mcp"
-          element={
-            <PhasePlaceholderPage
-              title="MCP Configuration"
-              phase="Phase 4"
-              description="Manage Personal Access Tokens and connect ChatGPT, Claude, Gemini, and IDE clients to StudyOS Remote MCP."
-            />
-          }
-        />
+        <Route path="/mcp" element={<MCPConfigPage />} />
         <Route
           path="/settings"
           element={
