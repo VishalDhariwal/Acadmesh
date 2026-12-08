@@ -147,6 +147,8 @@ async def _doc_to_read(db: AsyncSession, doc: Document) -> DocumentRead:
         file_size_bytes=doc.file_size_bytes,
         sha256_hash=doc.sha256_hash,
         content_type=doc.content_type,
+        instructor_name=doc.instructor_name,
+        course_section=doc.course_section,
         attribution_author=doc.attribution_author,
         attribution_source=doc.attribution_source,
         license_type=doc.license_type,
@@ -496,6 +498,8 @@ async def update_document_metadata(
     for field in (
         "title",
         "content_type",
+        "instructor_name",
+        "course_section",
         "attribution_author",
         "attribution_source",
         "license_type",

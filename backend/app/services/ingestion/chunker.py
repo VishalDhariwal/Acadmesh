@@ -5,13 +5,15 @@ import re
 from dataclasses import dataclass
 from uuid import UUID
 
+from app.core.config import DEFAULT_CHUNKING_CONFIG
+from app.core.config import get_chunking_config as get_chunking_config
 from app.services.ingestion.extractors import ExtractedSection
 from app.services.ingestion.structurer import StructuredAnnotation
 
-SOFT_TARGET_TOKENS = 340
-MAX_SLIDE_TOKENS = 450
-HARD_MAX_TOKENS = 600
-OVERLAP_WORDS = 35
+SOFT_TARGET_TOKENS = DEFAULT_CHUNKING_CONFIG["soft_target_tokens"]
+MAX_SLIDE_TOKENS = DEFAULT_CHUNKING_CONFIG["max_slide_tokens"]
+HARD_MAX_TOKENS = DEFAULT_CHUNKING_CONFIG["hard_max_tokens"]
+OVERLAP_WORDS = DEFAULT_CHUNKING_CONFIG["overlap_words"]
 
 
 def estimate_tokens(text_value: str) -> int:

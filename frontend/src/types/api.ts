@@ -187,6 +187,8 @@ export interface SystemSettings {
   embedding_model_name: string;
   embedding_model_version: string;
   embedding_dimension: number;
+  embedding_normalize?: boolean;
+  pipeline_version?: string;
   reranker_enabled: boolean;
   reranker_model_name: string;
   active_db_embedding_models: Array<{
@@ -195,6 +197,8 @@ export interface SystemSettings {
     model_name: string;
     version: string;
     dimension: number;
+    normalize_embeddings?: boolean;
+    pipeline_version?: string;
     is_active: boolean;
   }>;
 }
@@ -206,7 +210,9 @@ export type DocumentContentType =
   | "pyq"
   | "solved_examples"
   | "reference_book"
-  | "supplementary";
+  | "assignment"
+  | "supplementary"
+  | "other";
 
 export interface ProcessingJob {
   id: string;

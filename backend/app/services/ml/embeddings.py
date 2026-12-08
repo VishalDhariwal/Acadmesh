@@ -10,7 +10,7 @@ from functools import lru_cache
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
+from app.core.config import get_chunking_config, get_settings
 from app.models.documents import EmbeddingModel
 
 logger = logging.getLogger(__name__)
@@ -25,6 +25,7 @@ class EmbeddingProvider(ABC):
     model_name: str
     version: str
     dimension: int
+    normalize: bool = True
 
     @abstractmethod
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
@@ -44,6 +45,7 @@ class BGEEmbeddingProvider(EmbeddingProvider):
         model_name: str,
         version: str,
         dimension: int,
+        normalize: bool = True,
         batch_size: int = 32,
         max_retries: int = 3,
     ) -> None:
@@ -51,6 +53,7 @@ class BGEEmbeddingProvider(EmbeddingProvider):
         self.model_name = model_name
         self.version = version
         self.dimension = dimension
+        self.normalize = normalize
         self.batch_size = batch_size
         self.max_retries = max_retries
         self._model = None
@@ -77,7 +80,7 @@ class BGEEmbeddingProvider(EmbeddingProvider):
                 vectors = model.encode(
                     texts,
                     batch_size=self.batch_size,
-                    normalize_embeddings=True,
+                    normalize_embeddings=self.normalize,
                     show_progress_bar=False,
                 )
                 return [vec.tolist() for vec in vectors]
@@ -116,11 +119,14 @@ class BGEEmbeddingProvider(EmbeddingProvider):
 class DeterministicEmbeddingProvider(EmbeddingProvider):
     """Lightweight deterministic n-gram hash embedder for fast offline CI/unit tests."""
 
-    def __init__(self, *, model_name: str, version: str, dimension: int) -> None:
+    def __init__(
+        self, *, model_name: str, version: str, dimension: int, normalize: bool = True
+    ) -> None:
         self.provider_name = "deterministic"
         self.model_name = model_name
         self.version = version
         self.dimension = dimension
+        self.normalize = normalize
 
     def _embed_one(self, text_value: str) -> list[float]:
         vec = [0.0] * self.dimension
@@ -155,12 +161,14 @@ def get_embedding_provider() -> EmbeddingProvider:
             model_name=settings.embedding_model_name,
             version=settings.embedding_model_version,
             dimension=settings.embedding_dimension,
+            normalize=settings.embedding_normalize,
         )
     if provider_kind == "bge":
         return BGEEmbeddingProvider(
             model_name=settings.embedding_model_name,
             version=settings.embedding_model_version,
             dimension=settings.embedding_dimension,
+            normalize=settings.embedding_normalize,
             batch_size=settings.embedding_batch_size,
             max_retries=settings.embedding_max_retries,
         )
@@ -171,6 +179,10 @@ async def ensure_active_embedding_model(
     db: AsyncSession, provider: EmbeddingProvider
 ) -> EmbeddingModel:
     """Ensure the configured embedding model is registered, active, and HNSW-indexed."""
+    settings = get_settings()
+    chunk_cfg = get_chunking_config()
+    normalize = getattr(provider, "normalize", settings.embedding_normalize)
+
     row = await db.scalar(
         select(EmbeddingModel).where(
             EmbeddingModel.provider == provider.provider_name,
@@ -186,13 +198,20 @@ async def ensure_active_embedding_model(
             version=provider.version,
             dimension=provider.dimension,
             distance_metric="cosine",
+            normalize_embeddings=normalize,
+            chunking_config_json=chunk_cfg,
+            pipeline_version=settings.pipeline_version,
             is_active=True,
         )
         db.add(row)
         await db.flush()
-    elif not row.is_active:
-        await db.execute(update(EmbeddingModel).values(is_active=False))
-        row.is_active = True
+    else:
+        if not row.is_active:
+            await db.execute(update(EmbeddingModel).values(is_active=False))
+            row.is_active = True
+        row.normalize_embeddings = normalize
+        row.chunking_config_json = chunk_cfg
+        row.pipeline_version = settings.pipeline_version
         await db.flush()
 
     short_id = str(row.id).replace("-", "")[:12]

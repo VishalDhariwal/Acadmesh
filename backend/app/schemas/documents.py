@@ -13,7 +13,9 @@ DocumentContentType = Literal[
     "pyq",
     "solved_examples",
     "reference_book",
+    "assignment",
     "supplementary",
+    "other",
 ]
 
 VerificationStatus = Literal["pending_review", "approved", "rejected", "removed"]
@@ -75,6 +77,8 @@ class DocumentRead(BaseModel):
     file_size_bytes: int
     sha256_hash: str
     content_type: str
+    instructor_name: str | None = None
+    course_section: str | None = None
     attribution_author: str | None
     attribution_source: str | None
     license_type: str | None
@@ -105,6 +109,8 @@ class DocumentUpdate(BaseModel):
     unit_id: UUID | None = None
     topic_id: UUID | None = None
     content_type: DocumentContentType | None = None
+    instructor_name: str | None = Field(default=None, max_length=255)
+    course_section: str | None = Field(default=None, max_length=64)
     attribution_author: str | None = Field(default=None, max_length=255)
     attribution_source: str | None = Field(default=None, max_length=255)
     license_type: str | None = Field(default=None, max_length=64)

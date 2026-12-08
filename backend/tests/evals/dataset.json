@@ -1,0 +1,136 @@
+{
+  "questions": [
+    {
+      "id": "q1",
+      "course_code": "CS301",
+      "query": "Explain DFA minimization from scratch using professor notes",
+      "expected_intent": "learn_concept",
+      "expected_document_title": "Prof. Sharma Automata Slides",
+      "expected_unit_number": 1,
+      "expected_topic_title": "DFA Minimization",
+      "expected_substring": "Myhill-Nerode equivalence",
+      "forbidden_substring": "DBSCAN"
+    },
+    {
+      "id": "q2",
+      "course_code": "CS301",
+      "query": "Give me a numerical question on DFA minimization",
+      "expected_intent": "solve_numerical",
+      "expected_document_title": "Prof. Sharma Automata Slides",
+      "expected_unit_number": 1,
+      "expected_topic_title": "DFA Minimization",
+      "expected_substring": "5-state DFA M1",
+      "forbidden_substring": "DBSCAN"
+    },
+    {
+      "id": "q3",
+      "course_code": "CS301",
+      "query": "Write the algorithm and time complexity of Table-Filling DFA minimization",
+      "expected_intent": "learn_algorithm",
+      "expected_document_title": "Prof. Sharma Automata Slides",
+      "expected_unit_number": 1,
+      "expected_topic_title": "DFA Minimization",
+      "expected_substring": "O(k n^2)",
+      "forbidden_substring": "DBSCAN"
+    },
+    {
+      "id": "q4",
+      "course_code": "CS301",
+      "query": "Derive the proof for Chomsky Normal Form conversion of CFGs",
+      "expected_intent": "learn_derivation",
+      "expected_document_title": "Prof. Sharma Automata Slides",
+      "expected_unit_number": 3,
+      "expected_topic_title": "Chomsky Normal Form",
+      "expected_substring": "A -> BC",
+      "forbidden_substring": "DBSCAN"
+    },
+    {
+      "id": "q5",
+      "course_code": "CS301",
+      "query": "What is the Pumping Lemma theorem formula for regular languages?",
+      "expected_intent": "learn_formula",
+      "expected_document_title": "Automata Lecture Notes",
+      "expected_unit_number": 2,
+      "expected_topic_title": "Pumping Lemma",
+      "expected_substring": "|xy| <= p",
+      "forbidden_substring": "DBSCAN"
+    },
+    {
+      "id": "q6",
+      "course_code": "CS301",
+      "query": "Give a worked example showing CFG ambiguity with an arithmetic expression",
+      "expected_intent": "find_example",
+      "expected_document_title": "Automata Lecture Notes",
+      "expected_unit_number": 3,
+      "expected_topic_title": "Context-Free Grammars",
+      "expected_substring": "E -> E + E | E * E",
+      "forbidden_substring": "DBSCAN"
+    },
+    {
+      "id": "q7",
+      "course_code": "CS301",
+      "query": "Find previous-year questions from Unit 3",
+      "expected_intent": "find_pyqs",
+      "expected_document_title": "Automata End-Sem PYQ Bank",
+      "expected_unit_number": 3,
+      "expected_topic_title": "Chomsky Normal Form",
+      "expected_substring": "End-Sem 2024",
+      "forbidden_substring": "DBSCAN"
+    },
+    {
+      "id": "q8",
+      "course_code": "CS301",
+      "query": "Quick revision overview of CS301 Automata syllabus outcomes",
+      "expected_intent": "revise_topic",
+      "expected_document_title": "CS301 Official Syllabus",
+      "expected_unit_number": null,
+      "expected_topic_title": null,
+      "expected_substring": "CO3: Design Pushdown Automata",
+      "forbidden_substring": "DBSCAN"
+    },
+    {
+      "id": "q9",
+      "course_code": "CS301",
+      "query": "What are the prerequisites before learning Pushdown Automata?",
+      "expected_intent": "find_prerequisites",
+      "expected_document_title": "CS301 Official Syllabus",
+      "expected_unit_number": null,
+      "expected_topic_title": null,
+      "expected_substring": "Context-Free Grammars",
+      "forbidden_substring": "DBSCAN"
+    },
+    {
+      "id": "q10",
+      "course_code": "CS301",
+      "query": "MYHILL_NERODE_REF_ID_2025 theorem notes",
+      "expected_intent": "search_course_material",
+      "expected_document_title": "Automata Lecture Notes",
+      "expected_unit_number": 1,
+      "expected_topic_title": "DFA Minimization",
+      "expected_substring": "MYHILL_NERODE_REF_ID_2025",
+      "forbidden_substring": "DBSCAN"
+    },
+    {
+      "id": "q11",
+      "course_code": "CS401",
+      "query": "Explain DBSCAN from scratch",
+      "expected_intent": "learn_concept",
+      "expected_document_title": "ML Clustering PDF",
+      "expected_unit_number": 2,
+      "expected_topic_title": "DBSCAN Clustering",
+      "expected_substring": "eps-neighborhood",
+      "forbidden_substring": "DFA"
+    },
+    {
+      "id": "q12",
+      "course_code": "CS401",
+      "query": "Give me a numerical question on DBSCAN core points with eps=2 and minPts=3",
+      "expected_intent": "solve_numerical",
+      "expected_document_title": "ML Clustering PDF",
+      "expected_unit_number": 2,
+      "expected_topic_title": "DBSCAN Clustering",
+      "expected_substring": "eps=2 and minPts=3",
+      "forbidden_substring": "DFA"
+    }
+  ]
+}

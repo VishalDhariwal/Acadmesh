@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import time
+import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -13,6 +15,7 @@ from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal
 from app.core.logging import configure_logging
+from app.core.rate_limit import get_rate_limiter
 from app.mcp.server import create_mcp_asgi_app, create_mcp_server
 from app.services.auth_service import ensure_default_university
 
@@ -49,6 +52,57 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def security_and_rate_limit_middleware(request: Request, call_next):
+        req_id = request.headers.get("x-request-id") or str(uuid.uuid4())
+        t0 = time.perf_counter()
+
+        live_settings = get_settings()
+        if live_settings.rate_limit_enabled:
+            path = request.url.path
+            client_host = request.client.host if request.client else "unknown"
+            limiter = get_rate_limiter()
+            if path in {"/api/v1/auth/login", "/api/v1/auth/register"}:
+                ok, retry = limiter.allow(
+                    f"auth:{client_host}", limit_per_minute=live_settings.auth_rate_limit_per_min
+                )
+                if not ok:
+                    return JSONResponse(
+                        status_code=429,
+                        headers={"Retry-After": str(retry), "X-Request-ID": req_id},
+                        content={
+                            "error": {
+                                "code": "RATE_LIMIT_EXCEEDED",
+                                "message": "Too many authentication requests; please retry shortly",
+                            }
+                        },
+                    )
+            elif path == "/mcp":
+                auth_hdr = request.headers.get("authorization", "")[:32]
+                key = f"mcp:{auth_hdr or client_host}"
+                ok, retry = limiter.allow(
+                    key, limit_per_minute=live_settings.mcp_rate_limit_per_min
+                )
+                if not ok:
+                    return JSONResponse(
+                        status_code=429,
+                        headers={"Retry-After": str(retry), "X-Request-ID": req_id},
+                        content={
+                            "error": {
+                                "code": "RATE_LIMIT_EXCEEDED",
+                                "message": "MCP request rate limit exceeded",
+                            }
+                        },
+                    )
+
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = req_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["X-Process-Time-Ms"] = f"{(time.perf_counter() - t0) * 1000:.2f}"
+        return response
 
     @app.exception_handler(HTTPException)
     async def http_exception_handler(_: Request, exc: HTTPException) -> JSONResponse:

@@ -281,8 +281,10 @@ async def test_phase1_admin_creates_automata_course_and_academic_hierarchy(
     # 7. Admin settings check
     settings_res = await client.get("/api/v1/admin/settings", headers=admin_headers)
     assert settings_res.status_code == 200
-    assert settings_res.json()["embedding_model_name"] == "BAAI/bge-base-en-v1.5"
-    assert settings_res.json()["embedding_dimension"] == 768
+    assert settings_res.json()["embedding_model_name"] == "BAAI/bge-small-en-v1.5"
+    assert settings_res.json()["embedding_dimension"] == 384
+    assert settings_res.json()["embedding_normalize"] is True
+    assert settings_res.json()["pipeline_version"] == "1.0.0"
 
     # 8. Prerequisite self-reference and cross-course isolation checks
     self_prereq = await client.put(

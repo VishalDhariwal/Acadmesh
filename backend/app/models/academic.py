@@ -78,6 +78,7 @@ class AcademicYear(Base):
     start_date: Mapped[date | None] = mapped_column(Date)
     end_date: Mapped[date | None] = mapped_column(Date)
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    progression_order: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -117,6 +118,17 @@ class Course(Base):
     __table_args__ = (
         UniqueConstraint("university_id", "code", "semester_id", name="uq_course_uni_code_sem"),
         Index("ix_courses_uni_published", "university_id", "is_published"),
+        Index(
+            "ix_courses_semester_approval",
+            "university_id",
+            "program_id",
+            "semester_id",
+            "approval_status",
+        ),
+        CheckConstraint(
+            "approval_status IN ('approved', 'pending_review', 'rejected')",
+            name="ck_courses_approval_status",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -133,6 +145,14 @@ class Course(Base):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     slug: Mapped[str] = mapped_column(String(160), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
+    academic_session: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    section: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    approval_status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="approved", server_default="approved"
+    )
+    is_local_personal: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     access_policy: Mapped[str] = mapped_column(
         String(32), nullable=False, default="university_open"
     )

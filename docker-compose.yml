@@ -62,6 +62,25 @@ services:
     depends_on:
       - api
 
+  caddy:
+    image: caddy:2.9-alpine
+    container_name: studyos-caddy
+    profiles: ["prod"]
+    environment:
+      STUDYOS_DOMAIN: ${STUDYOS_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - studyos_caddy_data:/data
+      - studyos_caddy_config:/config
+    depends_on:
+      - api
+      - frontend
+
 volumes:
   studyos_pgdata:
   studyos_blobs:
+  studyos_caddy_data:
+  studyos_caddy_config:

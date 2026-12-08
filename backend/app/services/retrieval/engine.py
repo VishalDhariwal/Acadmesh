@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -34,7 +35,7 @@ from app.services.retrieval.query_cache import embed_query_cached, rerank_passag
 
 logger = logging.getLogger(__name__)
 
-_RRF_K = 60.0
+_RRF_K = 20.0
 
 
 @dataclass
@@ -340,16 +341,40 @@ async def retrieve_course_material(
             rec.fts_rank = rank_idx
             rec.fts_score = round(float(row.fts_score), 4)
 
-    # 5. Merge via RRF + Intent Pedagogical Boosts + Unit Hint Boost
+    # 5. Merge via RRF + Semantic/Lexical Calibration + Intent Boosts + Unit Hint Boost
     lowered_query = payload.query.lower()
+    focused_lower = [t.lower() for t in fts_plan.focused_terms]
+    identifier_tokens = [
+        t.lower() for t in fts_plan.focused_terms if "_" in t or any(ch.isdigit() for ch in t)
+    ]
     for rec in candidates.values():
         rrf = 0.0
         if rec.vector_rank is not None:
             rrf += profile.vector_weight / (_RRF_K + rec.vector_rank)
         if rec.fts_rank is not None:
             rrf += profile.fts_weight / (_RRF_K + rec.fts_rank)
-        rrf += profile.pedagogical_boosts.get(rec.pedagogical_type, 0.0)
-        rrf += profile.content_type_boosts.get(rec.content_type, 0.0)
+        if rec.vector_score is not None:
+            rrf += 0.025 * max(0.0, rec.vector_score)
+
+        lowered_chunk = rec.chunk_text.lower()
+        if focused_lower:
+            exact_hits = sum(
+                1
+                for tok in focused_lower
+                if re.search(rf"(?<![a-z0-9_]){re.escape(tok)}(?![a-z0-9_])", lowered_chunk)
+            )
+            rrf += 0.018 * (exact_hits / len(focused_lower))
+        if identifier_tokens:
+            id_hits = sum(1 for tok in identifier_tokens if tok in lowered_chunk)
+            if id_hits:
+                rrf += 0.025 * (id_hits / len(identifier_tokens))
+
+        # Scale pedagogical and content boosts relative to RRF rank signals so they
+        # break ties toward the right material type without overriding topic relevance.
+        rrf += 0.35 * (
+            profile.pedagogical_boosts.get(rec.pedagogical_type, 0.0)
+            + profile.content_type_boosts.get(rec.content_type, 0.0)
+        )
 
         if hinted_unit_id is not None and rec.unit_id == hinted_unit_id:
             rrf += 0.028

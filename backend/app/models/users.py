@@ -5,9 +5,11 @@ from datetime import datetime
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -24,11 +26,45 @@ class User(Base):
     __tablename__ = "users"
     __table_args__ = (
         Index("ix_users_uni_email_lower", "university_id", text("lower(email)"), unique=True),
+        Index(
+            "ix_users_academic_profile",
+            "university_id",
+            "program_id",
+            "current_semester_number",
+        ),
+        CheckConstraint(
+            "preferred_knowledge_source IN ('shared', 'local', 'both')",
+            name="ck_users_knowledge_source",
+        ),
+        CheckConstraint(
+            "current_semester_number IS NULL OR (current_semester_number BETWEEN 1 AND 16)",
+            name="ck_users_current_semester",
+        ),
+        CheckConstraint(
+            "current_year_of_study IS NULL OR (current_year_of_study BETWEEN 1 AND 10)",
+            name="ck_users_current_year_of_study",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     university_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("universities.id", ondelete="CASCADE"), nullable=False
+    )
+    program_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("academic_programs.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    admission_batch_year: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    current_academic_year_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("academic_years.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    current_year_of_study: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    current_semester_number: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    preferred_knowledge_source: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="shared", server_default="shared"
     )
     email: Mapped[str] = mapped_column(String(320), nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)

@@ -179,6 +179,7 @@ async def create_academic_year(
         start_date=payload.start_date,
         end_date=payload.end_date,
         is_current=payload.is_current,
+        progression_order=payload.progression_order,
     )
     db.add(year)
     try:
@@ -196,7 +197,7 @@ async def update_academic_year(
     year = await db.get(AcademicYear, year_id)
     if year is None:
         raise _not_found("Academic year")
-    for field in ("label", "start_date", "end_date", "is_current"):
+    for field in ("label", "start_date", "end_date", "is_current", "progression_order"):
         val = getattr(payload, field)
         if val is not None:
             setattr(year, field, val.strip() if isinstance(val, str) else val)
@@ -425,12 +426,18 @@ async def list_courses(
             select(AcademicProgram).where(AcademicProgram.university_id == user.university_id)
         )
     }
-    semesters_map = {
-        s.id: s.label
-        for s in await db.scalars(
+    semesters_rows = list(
+        await db.scalars(
             select(Semester)
             .join(AcademicProgram, Semester.program_id == AcademicProgram.id)
             .where(AcademicProgram.university_id == user.university_id)
+        )
+    )
+    semesters_map = {s.id: s for s in semesters_rows}
+    years_map = {
+        y.id: y.label
+        for y in await db.scalars(
+            select(AcademicYear).where(AcademicYear.university_id == user.university_id)
         )
     }
 
@@ -441,11 +448,28 @@ async def list_courses(
             program_id=c.program_id,
             semester_id=c.semester_id,
             program_name=programs_map.get(c.program_id) if c.program_id else None,
-            semester_label=semesters_map.get(c.semester_id) if c.semester_id else None,
+            semester_label=semesters_map[c.semester_id].label
+            if c.semester_id and c.semester_id in semesters_map
+            else None,
+            semester_number=semesters_map[c.semester_id].number
+            if c.semester_id and c.semester_id in semesters_map
+            else None,
+            academic_year_id=semesters_map[c.semester_id].academic_year_id
+            if c.semester_id and c.semester_id in semesters_map
+            else None,
+            academic_year_label=(
+                years_map.get(semesters_map[c.semester_id].academic_year_id)
+                if c.semester_id and c.semester_id in semesters_map
+                else None
+            ),
             code=c.code,
             title=c.title,
             slug=c.slug,
             description=c.description,
+            academic_session=c.academic_session,
+            section=c.section,
+            approval_status=c.approval_status,
+            is_local_personal=c.is_local_personal,
             access_policy=c.access_policy,
             is_published=c.is_published,
             active_version_id=c.active_version_id,
@@ -484,6 +508,10 @@ async def create_course(
         title=payload.title.strip(),
         slug=slugify(f"{payload.code}-{payload.title}"),
         description=payload.description,
+        academic_session=payload.academic_session.strip() if payload.academic_session else None,
+        section=payload.section.strip() if payload.section else None,
+        approval_status="approved",
+        is_local_personal=False,
         access_policy=payload.access_policy,
         is_published=payload.is_published,
         created_by=user.id,
@@ -526,6 +554,10 @@ async def create_course(
         title=course.title,
         slug=course.slug,
         description=course.description,
+        academic_session=course.academic_session,
+        section=course.section,
+        approval_status=course.approval_status,
+        is_local_personal=course.is_local_personal,
         access_policy=course.access_policy,
         is_published=course.is_published,
         active_version_id=course.active_version_id,
@@ -575,6 +607,7 @@ async def get_course_detail(
 
     program = await db.get(AcademicProgram, course.program_id) if course.program_id else None
     semester = await db.get(Semester, course.semester_id) if course.semester_id else None
+    acad_year = await db.get(AcademicYear, semester.academic_year_id) if semester else None
     doc_count = await db.scalar(
         select(func.count(Document.id)).where(
             Document.course_id == course.id, Document.is_deleted.is_(False)
@@ -624,10 +657,17 @@ async def get_course_detail(
         semester_id=course.semester_id,
         program_name=program.name if program else None,
         semester_label=semester.label if semester else None,
+        semester_number=semester.number if semester else None,
+        academic_year_id=semester.academic_year_id if semester else None,
+        academic_year_label=acad_year.label if acad_year else None,
         code=course.code,
         title=course.title,
         slug=course.slug,
         description=course.description,
+        academic_session=course.academic_session,
+        section=course.section,
+        approval_status=course.approval_status,
+        is_local_personal=course.is_local_personal,
         access_policy=course.access_policy,
         is_published=course.is_published,
         active_version_id=course.active_version_id,
@@ -661,6 +701,10 @@ async def update_course(
         course.program_id = payload.program_id
     if payload.semester_id is not None:
         course.semester_id = payload.semester_id
+    if payload.academic_session is not None:
+        course.academic_session = payload.academic_session.strip() or None
+    if payload.section is not None:
+        course.section = payload.section.strip() or None
     if payload.access_policy is not None:
         course.access_policy = payload.access_policy
     if payload.is_published is not None:
@@ -689,6 +733,10 @@ async def update_course(
         title=course.title,
         slug=course.slug,
         description=course.description,
+        academic_session=course.academic_session,
+        section=course.section,
+        approval_status=course.approval_status,
+        is_local_personal=course.is_local_personal,
         access_policy=course.access_policy,
         is_published=course.is_published,
         active_version_id=course.active_version_id,

@@ -38,6 +38,8 @@ class SystemSettingsRead(BaseModel):
     embedding_model_name: str
     embedding_model_version: str
     embedding_dimension: int
+    embedding_normalize: bool
+    pipeline_version: str
     reranker_enabled: bool
     reranker_model_name: str
     active_db_embedding_models: list[dict[str, Any]]
@@ -142,6 +144,8 @@ async def get_system_settings(
         embedding_model_name=settings.embedding_model_name,
         embedding_model_version=settings.embedding_model_version,
         embedding_dimension=settings.embedding_dimension,
+        embedding_normalize=settings.embedding_normalize,
+        pipeline_version=settings.pipeline_version,
         reranker_enabled=settings.reranker_enabled,
         reranker_model_name=settings.reranker_model_name,
         active_db_embedding_models=[
@@ -151,6 +155,9 @@ async def get_system_settings(
                 "model_name": m.model_name,
                 "version": m.version,
                 "dimension": m.dimension,
+                "normalize_embeddings": m.normalize_embeddings,
+                "chunking_config_json": m.chunking_config_json,
+                "pipeline_version": m.pipeline_version,
                 "is_active": m.is_active,
             }
             for m in models

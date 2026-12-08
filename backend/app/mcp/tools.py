@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import functools
+import json
 from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -78,7 +79,16 @@ def _mcp_guarded(fn: Callable[..., Awaitable[dict[str, Any]]]):
     return wrapper
 
 
-def _format_retrieval_response(res: Any) -> dict[str, Any]:
+def _format_retrieval_response(
+    res: Any,
+    *,
+    max_chars: int | None = None,
+    include_prerequisites: bool = True,
+) -> dict[str, Any]:
+    topic_ctx = res.topic_context.model_dump(mode="json") if res.topic_context else None
+    if topic_ctx is not None and not include_prerequisites:
+        topic_ctx["prerequisites"] = []
+
     if res.total_returned == 0:
         return {
             "course_id": str(res.course_id),
@@ -86,30 +96,54 @@ def _format_retrieval_response(res: Any) -> dict[str, Any]:
             "detected_intent": res.detected_intent,
             "total_returned": 0,
             "truncated_by_budget": False,
-            "topic_context": res.topic_context.model_dump(mode="json")
-            if res.topic_context
-            else None,
+            "topic_context": topic_ctx,
             "results": [],
             "notice": "No verified indexed course material matched this query.",
         }
+
+    formatted_items = [
+        {
+            "chunk_id": str(r.chunk_id),
+            "text": r.text,
+            "pedagogical_type": r.pedagogical_type,
+            "is_adjacent_expansion": r.is_adjacent_expansion,
+            "score": r.scores.final_score,
+            "citation": r.citation.model_dump(mode="json"),
+        }
+        for r in res.results
+    ]
+
+    truncated_by_budget = bool(res.truncated_by_budget)
+    selected_items: list[dict[str, Any]] = formatted_items
+    if max_chars is not None and len(formatted_items) > 1:
+        envelope_base: dict[str, Any] = {
+            "course_id": str(res.course_id),
+            "query": res.query,
+            "detected_intent": res.detected_intent,
+            "total_returned": 0,
+            "truncated_by_budget": False,
+            "topic_context": topic_ctx,
+            "results": [],
+        }
+        selected_items = []
+        for item in formatted_items:
+            candidate_results = [*selected_items, item]
+            envelope_base["results"] = candidate_results
+            envelope_base["total_returned"] = len(candidate_results)
+            serialized_len = len(json.dumps(envelope_base, separators=(",", ":")))
+            if selected_items and serialized_len > max_chars:
+                truncated_by_budget = True
+                break
+            selected_items = candidate_results
+
     return {
         "course_id": str(res.course_id),
         "query": res.query,
         "detected_intent": res.detected_intent,
-        "total_returned": res.total_returned,
-        "truncated_by_budget": res.truncated_by_budget,
-        "topic_context": res.topic_context.model_dump(mode="json") if res.topic_context else None,
-        "results": [
-            {
-                "chunk_id": str(r.chunk_id),
-                "text": r.text,
-                "pedagogical_type": r.pedagogical_type,
-                "is_adjacent_expansion": r.is_adjacent_expansion,
-                "score": r.scores.final_score,
-                "citation": r.citation.model_dump(mode="json"),
-            }
-            for r in res.results
-        ],
+        "total_returned": len(selected_items),
+        "truncated_by_budget": truncated_by_budget,
+        "topic_context": topic_ctx,
+        "results": selected_items,
     }
 
 
@@ -465,7 +499,7 @@ def register_studyos_tools(mcp: MCPServer) -> None:
         )
         async with get_mcp_db_session() as db:
             res = await retrieve_course_material(db, user=user, payload=req)
-            return _format_retrieval_response(res)
+            return _format_retrieval_response(res, max_chars=req.max_chars)
 
     @mcp.tool(
         description=(
@@ -495,10 +529,11 @@ def register_studyos_tools(mcp: MCPServer) -> None:
         )
         async with get_mcp_db_session() as db:
             res = await retrieve_course_material(db, user=user, payload=req)
-            out = _format_retrieval_response(res)
-            if not include_prerequisites and out.get("topic_context"):
-                out["topic_context"]["prerequisites"] = []
-            return out
+            return _format_retrieval_response(
+                res,
+                max_chars=req.max_chars,
+                include_prerequisites=include_prerequisites,
+            )
 
     @mcp.tool(
         description=(
@@ -527,7 +562,7 @@ def register_studyos_tools(mcp: MCPServer) -> None:
         )
         async with get_mcp_db_session() as db:
             res = await retrieve_course_material(db, user=user, payload=req)
-            return _format_retrieval_response(res)
+            return _format_retrieval_response(res, max_chars=req.max_chars)
 
     @mcp.tool(
         description=(
@@ -555,7 +590,7 @@ def register_studyos_tools(mcp: MCPServer) -> None:
         )
         async with get_mcp_db_session() as db:
             res = await retrieve_course_material(db, user=user, payload=req)
-            return _format_retrieval_response(res)
+            return _format_retrieval_response(res, max_chars=req.max_chars)
 
     @mcp.tool(
         description=(
@@ -586,7 +621,7 @@ def register_studyos_tools(mcp: MCPServer) -> None:
         )
         async with get_mcp_db_session() as db:
             res = await retrieve_course_material(db, user=user, payload=req)
-            return _format_retrieval_response(res)
+            return _format_retrieval_response(res, max_chars=req.max_chars)
 
     @mcp.tool(
         description=(
@@ -625,7 +660,7 @@ def register_studyos_tools(mcp: MCPServer) -> None:
                 max_chars=max(1000, min(max_chars, 16000)),
             )
             res = await retrieve_course_material(db, user=user, payload=req)
-            formatted = _format_retrieval_response(res)
+            formatted = _format_retrieval_response(res, max_chars=req.max_chars)
             return {
                 "topic": {
                     "id": str(topic.id),

@@ -64,6 +64,12 @@ def user_to_read(user: User) -> UserRead:
         email=user.email,
         full_name=user.full_name,
         student_roll_no=user.student_roll_no,
+        program_id=user.program_id,
+        admission_batch_year=user.admission_batch_year,
+        current_academic_year_id=user.current_academic_year_id,
+        current_year_of_study=user.current_year_of_study,
+        current_semester_number=user.current_semester_number,
+        preferred_knowledge_source=user.preferred_knowledge_source,  # type: ignore[arg-type]
         is_active=user.is_active,
         is_verified=user.is_verified,
         roles=roles,

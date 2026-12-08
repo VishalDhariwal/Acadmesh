@@ -65,6 +65,13 @@ export function SettingsPage() {
               <Badge variant="outline">{settings.embedding_dimension}</Badge>
             </div>
             <div className="flex justify-between">
+              <span className="text-muted-foreground">Normalize / Pipeline</span>
+              <span className="font-medium">
+                {settings.embedding_normalize !== false ? "L2 Normalized" : "Raw"} · v
+                {settings.pipeline_version || "1.0.0"}
+              </span>
+            </div>
+            <div className="flex justify-between">
               <span className="text-muted-foreground">Reranker</span>
               <Badge variant={settings.reranker_enabled ? "success" : "secondary"}>
                 {settings.reranker_enabled ? settings.reranker_model_name : "Disabled"}

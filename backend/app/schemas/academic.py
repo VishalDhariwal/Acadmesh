@@ -55,6 +55,7 @@ class AcademicYearCreate(BaseModel):
     start_date: date | None = None
     end_date: date | None = None
     is_current: bool = False
+    progression_order: int | None = Field(default=None, ge=1, le=20)
 
 
 class AcademicYearUpdate(BaseModel):
@@ -62,6 +63,7 @@ class AcademicYearUpdate(BaseModel):
     start_date: date | None = None
     end_date: date | None = None
     is_current: bool | None = None
+    progression_order: int | None = Field(default=None, ge=1, le=20)
 
 
 class AcademicYearRead(BaseModel):
@@ -71,6 +73,7 @@ class AcademicYearRead(BaseModel):
     start_date: date | None
     end_date: date | None
     is_current: bool
+    progression_order: int | None = None
     created_at: datetime
 
 
@@ -204,6 +207,8 @@ class CourseCreate(BaseModel):
     description: str | None = None
     program_id: UUID | None = None
     semester_id: UUID | None = None
+    academic_session: str | None = Field(default=None, max_length=64)
+    section: str | None = Field(default=None, max_length=64)
     access_policy: AccessPolicy = "university_open"
     is_published: bool = False
 
@@ -214,6 +219,8 @@ class CourseUpdate(BaseModel):
     description: str | None = None
     program_id: UUID | None = None
     semester_id: UUID | None = None
+    academic_session: str | None = Field(default=None, max_length=64)
+    section: str | None = Field(default=None, max_length=64)
     access_policy: AccessPolicy | None = None
     is_published: bool | None = None
 
@@ -225,10 +232,17 @@ class CourseRead(BaseModel):
     semester_id: UUID | None
     program_name: str | None = None
     semester_label: str | None = None
+    semester_number: int | None = None
+    academic_year_id: UUID | None = None
+    academic_year_label: str | None = None
     code: str
     title: str
     slug: str
     description: str | None
+    academic_session: str | None = None
+    section: str | None = None
+    approval_status: str = "approved"
+    is_local_personal: bool = False
     access_policy: str
     is_published: bool
     active_version_id: UUID | None

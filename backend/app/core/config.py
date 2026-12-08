@@ -42,9 +42,11 @@ class Settings(BaseSettings):
     allowed_email_domains: Annotated[list[str], NoDecode] = []
 
     embedding_provider: str = "bge"
-    embedding_model_name: str = "BAAI/bge-base-en-v1.5"
+    embedding_model_name: str = "BAAI/bge-small-en-v1.5"
     embedding_model_version: str = "v1.5"
-    embedding_dimension: int = Field(default=768, ge=64, le=4096)
+    embedding_dimension: int = Field(default=384, ge=64, le=4096)
+    embedding_normalize: bool = True
+    pipeline_version: str = "1.0.0"
     embedding_batch_size: int = Field(default=32, ge=1, le=256)
     embedding_max_retries: int = Field(default=3, ge=1, le=10)
     reranker_enabled: bool = False
@@ -67,6 +69,10 @@ class Settings(BaseSettings):
         "testserver",
     ]
 
+    rate_limit_enabled: bool = True
+    auth_rate_limit_per_min: int = Field(default=30, ge=5, le=1000)
+    mcp_rate_limit_per_min: int = Field(default=180, ge=10, le=5000)
+
     @field_validator("cors_origins", "allowed_email_domains", "mcp_allowed_hosts", mode="before")
     @classmethod
     def _parse_csv_list(cls, value: object) -> list[str]:
@@ -77,6 +83,19 @@ class Settings(BaseSettings):
         if isinstance(value, list):
             return [str(item).strip() for item in value if str(item).strip()]
         raise ValueError("Expected comma-separated string or list of strings")
+
+
+DEFAULT_CHUNKING_CONFIG: dict[str, int] = {
+    "soft_target_tokens": 340,
+    "max_slide_tokens": 450,
+    "hard_max_tokens": 600,
+    "overlap_words": 35,
+}
+
+
+def get_chunking_config() -> dict[str, int]:
+    """Return canonical chunking parameters recorded alongside indexed models."""
+    return dict(DEFAULT_CHUNKING_CONFIG)
 
 
 @lru_cache(maxsize=1)
