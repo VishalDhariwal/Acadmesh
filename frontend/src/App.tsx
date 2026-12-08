@@ -1,6 +1,7 @@
 import React from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/app/auth-context";
+import { KnowledgeSourceProvider } from "@/app/knowledge-source-context";
 import { AppShell } from "@/components/layout/AppShell";
 import { AcademicStructurePage } from "@/pages/AcademicStructurePage";
 import { CourseContributorsPage } from "@/pages/CourseContributorsPage";
@@ -87,7 +88,9 @@ export function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <AppRoutes />
+        <KnowledgeSourceProvider>
+          <AppRoutes />
+        </KnowledgeSourceProvider>
       </AuthProvider>
     </BrowserRouter>
   );

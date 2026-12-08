@@ -19,6 +19,10 @@ QueryIntent = Literal[
 ]
 
 
+KnowledgeSource = Literal["shared", "local", "both"]
+SourceOrigin = Literal["shared_university_library", "personal_local_knowledge"]
+
+
 class CourseRef(BaseModel):
     id: UUID
     code: str
@@ -50,6 +54,10 @@ class CitationRead(BaseModel):
     lecture_number: int | None = None
     heading_path: str | None = None
     asset_ids: list[str] = []
+    knowledge_source: Literal["shared", "local"] = "shared"
+    source_origin: SourceOrigin = "shared_university_library"
+    contributor_name: str | None = None
+    local_course_id: str | None = None
 
 
 class RetrievalScoreBreakdown(BaseModel):
@@ -67,6 +75,7 @@ class RetrievedChunkRead(BaseModel):
     text: str
     pedagogical_type: str
     token_count: int
+    knowledge_source: Literal["shared", "local"] = "shared"
     is_adjacent_expansion: bool = False
     citation: CitationRead
     scores: RetrievalScoreBreakdown
@@ -102,6 +111,9 @@ class RetrievalQueryRequest(BaseModel):
     rerank: bool | None = None
     include_adjacent: bool = True
     mode: Literal["hybrid", "vector_only", "fts_only"] = "hybrid"
+    source: KnowledgeSource = "shared"
+    local_gateway_url: str | None = Field(default=None, max_length=512)
+    local_course_code: str | None = Field(default=None, max_length=64)
 
 
 class RetrievalQueryResponse(BaseModel):
@@ -110,6 +122,8 @@ class RetrievalQueryResponse(BaseModel):
     detected_intent: str
     intent_confidence: float
     mode: str
+    source: KnowledgeSource = "shared"
+    sources_searched: list[Literal["shared", "local"]] = Field(default_factory=lambda: ["shared"])
     reranked: bool
     truncated_by_budget: bool
     total_returned: int

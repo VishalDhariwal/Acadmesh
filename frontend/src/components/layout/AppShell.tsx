@@ -2,12 +2,16 @@ import {
   Activity,
   BookOpen,
   Building2,
+  Database,
   FileText,
   FolderTree,
   GraduationCap,
+  HardDrive,
+  Layers,
   LayoutDashboard,
   LogOut,
   PlugZap,
+  RefreshCw,
   Settings,
   Upload,
   UserCheck,
@@ -16,9 +20,18 @@ import {
 } from "lucide-react";
 import { NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "@/app/auth-context";
+import { useKnowledgeSource } from "@/app/knowledge-source-context";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import type { KnowledgeSource } from "@/types/api";
+
+const SOURCE_OPTIONS: Array<{ value: KnowledgeSource; label: string; icon: typeof Database }> = [
+  { value: "shared", label: "Shared University Library", icon: Database },
+  { value: "local", label: "My Local Knowledge", icon: HardDrive },
+  { value: "both", label: "Both Sources", icon: Layers },
+];
 
 const NAV_ITEMS = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, exact: true },
@@ -37,6 +50,15 @@ const NAV_ITEMS = [
 
 export function AppShell() {
   const { user, logout, hasAnyRole } = useAuth();
+  const {
+    source,
+    setSource,
+    localGatewayUrl,
+    setLocalGatewayUrl,
+    localStatus,
+    localError,
+    checkLocalConnection,
+  } = useKnowledgeSource();
   const isAdmin = hasAnyRole("super_admin", "admin");
 
   return (
@@ -97,8 +119,82 @@ export function AppShell() {
         </div>
       </aside>
 
-      <main className="flex-1 min-w-0 overflow-y-auto">
-        <div className="max-w-7xl mx-auto p-6">
+      <main className="flex-1 min-w-0 overflow-y-auto flex flex-col">
+        <div className="border-b border-border bg-card/60 px-6 py-2.5">
+          <div className="max-w-7xl mx-auto flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-muted-foreground mr-1">
+                Knowledge Source:
+              </span>
+              <div
+                className="inline-flex rounded-md border border-border bg-background p-0.5 gap-0.5"
+                role="group"
+                aria-label="Knowledge Source Selector"
+              >
+                {SOURCE_OPTIONS.map((opt) => {
+                  const Icon = opt.icon;
+                  return (
+                    <Button
+                      key={opt.value}
+                      type="button"
+                      size="sm"
+                      variant={source === opt.value ? "default" : "ghost"}
+                      className="h-7 px-2.5 text-xs"
+                      onClick={() => setSource(opt.value)}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span>{opt.label}</span>
+                    </Button>
+                  );
+                })}
+              </div>
+              {source !== "shared" && (
+                <Badge
+                  variant={
+                    localStatus === "connected"
+                      ? "success"
+                      : localStatus === "unavailable"
+                        ? "destructive"
+                        : "secondary"
+                  }
+                  className="text-[11px]"
+                >
+                  {localStatus === "connected"
+                    ? "Local Mode B Connected"
+                    : localStatus === "checking"
+                      ? "Checking Mode B..."
+                      : "Local Mode B Offline"}
+                </Badge>
+              )}
+            </div>
+
+            {source !== "shared" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  aria-label="Local Mode B Runtime URL"
+                  className="h-7 w-52 text-xs font-mono"
+                  value={localGatewayUrl}
+                  onChange={(e) => setLocalGatewayUrl(e.target.value)}
+                  placeholder="http://localhost:8765"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => checkLocalConnection()}
+                >
+                  <RefreshCw className="h-3 w-3" /> Check Local Runtime
+                </Button>
+              </div>
+            )}
+          </div>
+          {source !== "shared" && localError && (
+            <p className="max-w-7xl mx-auto mt-1.5 text-[11px] text-destructive">{localError}</p>
+          )}
+        </div>
+
+        <div className="max-w-7xl w-full mx-auto p-6">
           <Outlet />
         </div>
       </main>

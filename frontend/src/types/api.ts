@@ -376,12 +376,18 @@ export interface DocumentChunk {
   created_at: string;
 }
 
+export type SourceOrigin = "shared_university_library" | "personal_local_knowledge";
+
 export interface RetrievalCitation {
   chunk_id: string;
   document_id: string;
   document_title: string;
   content_type: string;
   attribution_author: string | null;
+  contributor_name?: string | null;
+  knowledge_source?: "shared" | "local";
+  source_origin?: SourceOrigin;
+  local_course_id?: string | null;
   course: { id: string; code: string; title: string };
   unit: { id: string; unit_number: number | null; title: string } | null;
   topic: { id: string; title: string } | null;
@@ -397,6 +403,7 @@ export interface RetrievalResultItem {
   text: string;
   pedagogical_type: string;
   token_count: number;
+  knowledge_source?: "shared" | "local";
   is_adjacent_expansion: boolean;
   citation: RetrievalCitation;
   scores: {
@@ -416,6 +423,8 @@ export interface RetrievalQueryResponse {
   detected_intent: string;
   intent_confidence: number;
   mode: string;
+  source?: KnowledgeSource;
+  sources_searched?: Array<"shared" | "local">;
   reranked: boolean;
   truncated_by_budget: boolean;
   total_returned: number;
@@ -621,4 +630,72 @@ export interface PackageImportResult {
   embeddings_recomputed: number;
   embeddings_imported: number;
   warnings: PackageValidationIssue[];
+}
+
+export interface LocalHealth {
+  status: "ok";
+  mode: "mode_b_local";
+  kb_dir: string;
+  courses_count: number;
+  documents_count: number;
+  notes_count: number;
+  chunks_count: number;
+  embedding_model: string;
+  embedding_dimension: number;
+  shared_bridge_configured: boolean;
+}
+
+export interface LocalCourse {
+  id: string;
+  code: string;
+  title: string;
+  university_name: string | null;
+  program_name: string | null;
+  academic_year_label: string | null;
+  semester_number: number | null;
+  semester_label: string | null;
+  academic_session: string | null;
+  description: string | null;
+  document_count: number;
+  note_count: number;
+  chunk_count: number;
+  knowledge_source: "local";
+  created_at: string;
+}
+
+export interface LocalDocumentItem {
+  id: string;
+  course_id: string;
+  course_code: string;
+  title: string;
+  original_filename: string;
+  content_type: DocumentContentType;
+  chunk_count: number;
+  file_size_bytes: number;
+  sha256_hash: string;
+  knowledge_source: "local";
+  created_at: string;
+}
+
+export interface LocalNoteItem {
+  id: string;
+  course_id: string;
+  course_code: string;
+  title: string;
+  content_md: string;
+  unit_title: string | null;
+  topic_title: string | null;
+  chunk_count: number;
+  knowledge_source: "local";
+  created_at: string;
+}
+
+export interface LocalQueryResponse {
+  course_id: string | null;
+  course_code: string | null;
+  query: string;
+  source: KnowledgeSource;
+  sources_searched: Array<"shared" | "local">;
+  total_returned: number;
+  results: RetrievalResultItem[];
 }

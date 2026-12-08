@@ -44,6 +44,7 @@ class _CandidateRecord:
     document_id: UUID
     document_title: str
     attribution_author: str | None
+    contributor_name: str | None
     content_type: str
     pedagogical_type: str
     chunk_text: str
@@ -215,6 +216,7 @@ async def retrieve_course_material(
             document_id=UUID(str(row.document_id)),
             document_title=str(row.document_title),
             attribution_author=row.attribution_author,
+            contributor_name=getattr(row, "contributor_name", None) or row.attribution_author,
             content_type=str(row.content_type),
             pedagogical_type=str(row.pedagogical_type),
             chunk_text=str(row.chunk_text),
@@ -252,6 +254,7 @@ async def retrieve_course_material(
                 dc.document_id,
                 d.title AS document_title,
                 d.attribution_author,
+                COALESCE(d.instructor_name, d.attribution_author) AS contributor_name,
                 dc.content_type,
                 dc.pedagogical_type,
                 dc.chunk_text,
@@ -296,6 +299,7 @@ async def retrieve_course_material(
                 dc.document_id,
                 d.title AS document_title,
                 d.attribution_author,
+                COALESCE(d.instructor_name, d.attribution_author) AS contributor_name,
                 dc.content_type,
                 dc.pedagogical_type,
                 dc.chunk_text,
@@ -436,6 +440,7 @@ async def retrieve_course_material(
                         dc.document_id,
                         d.title AS document_title,
                         d.attribution_author,
+                        COALESCE(d.instructor_name, d.attribution_author) AS contributor_name,
                         dc.content_type,
                         dc.pedagogical_type,
                         dc.chunk_text,
@@ -480,6 +485,9 @@ async def retrieve_course_material(
                     document_id=UUID(str(row.document_id)),
                     document_title=str(row.document_title),
                     attribution_author=row.attribution_author,
+                    contributor_name=(
+                        getattr(row, "contributor_name", None) or row.attribution_author
+                    ),
                     content_type=str(row.content_type),
                     pedagogical_type=str(row.pedagogical_type),
                     chunk_text=txt,
@@ -521,6 +529,7 @@ async def retrieve_course_material(
                 text=rec.chunk_text,
                 pedagogical_type=rec.pedagogical_type,
                 token_count=rec.token_count,
+                knowledge_source="shared",
                 is_adjacent_expansion=rec.is_adjacent_expansion,
                 citation=CitationRead(
                     chunk_id=rec.chunk_id,
@@ -544,6 +553,9 @@ async def retrieve_course_material(
                     lecture_number=rec.lecture_number,
                     heading_path=rec.source_metadata.get("heading_path"),
                     asset_ids=rec.asset_ids,
+                    knowledge_source="shared",
+                    source_origin="shared_university_library",
+                    contributor_name=rec.contributor_name or rec.attribution_author,
                 ),
                 scores=RetrievalScoreBreakdown(
                     vector_score=rec.vector_score,
@@ -564,6 +576,8 @@ async def retrieve_course_material(
         detected_intent=detected_intent,
         intent_confidence=intent_confidence,
         mode=payload.mode,
+        source="shared",
+        sources_searched=["shared"],
         reranked=reranked,
         truncated_by_budget=truncated_by_budget,
         total_returned=len(results),

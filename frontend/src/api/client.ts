@@ -452,6 +452,9 @@ export const api = {
     top_k?: number;
     mode?: "hybrid" | "vector_only" | "fts_only";
     rerank?: boolean;
+    source?: import("@/types/api").KnowledgeSource;
+    local_gateway_url?: string;
+    local_course_code?: string;
   }) =>
     request<RetrievalQueryResponse>("/retrieval/query", {
       method: "POST",
@@ -589,4 +592,83 @@ export const api = {
       body: fd,
     });
   },
+};
+
+async function localFetch<T>(baseUrl: string, path: string, options: RequestInit = {}): Promise<T> {
+  const cleanBase = baseUrl.replace(/\/+$/, "");
+  const headers = new Headers(options.headers || {});
+  if (!(options.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const resp = await fetch(`${cleanBase}${path}`, { ...options, headers });
+  if (!resp.ok) {
+    let payload: { error?: { code?: string; message?: string; suggested_action?: string } } = {};
+    try {
+      payload = await resp.json();
+    } catch {
+      payload = {};
+    }
+    throw new ApiError(
+      resp.status,
+      payload.error?.code || "SOURCE_UNAVAILABLE",
+      payload.error?.message || `Local StudyOS runtime error (${resp.status})`,
+    );
+  }
+  return (await resp.json()) as T;
+}
+
+export const localApi = {
+  probeHealth: (baseUrl: string) =>
+    localFetch<import("@/types/api").LocalHealth>(baseUrl, "/health"),
+  listCourses: (baseUrl: string, params?: { query?: string; semester_number?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.query) qs.set("query", params.query);
+    if (params?.semester_number !== undefined)
+      qs.set("semester_number", String(params.semester_number));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return localFetch<import("@/types/api").LocalCourse[]>(baseUrl, `/local/courses${suffix}`);
+  },
+  uploadDocument: (
+    baseUrl: string,
+    payload: {
+      file: File;
+      course_code: string;
+      course_title?: string;
+      content_type?: DocumentContentType;
+      title?: string;
+    },
+  ) => {
+    const fd = new FormData();
+    fd.append("file", payload.file);
+    fd.append("course_code", payload.course_code);
+    if (payload.course_title) fd.append("course_title", payload.course_title);
+    if (payload.content_type) fd.append("content_type", payload.content_type);
+    if (payload.title) fd.append("title", payload.title);
+    return localFetch<import("@/types/api").LocalDocumentItem>(baseUrl, "/local/documents", {
+      method: "POST",
+      body: fd,
+    });
+  },
+  createNote: (
+    baseUrl: string,
+    payload: { course_code: string; title: string; content_md: string },
+  ) =>
+    localFetch<import("@/types/api").LocalNoteItem>(baseUrl, "/local/notes", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  queryLocal: (
+    baseUrl: string,
+    payload: {
+      query: string;
+      course_id?: string;
+      course_code?: string;
+      top_k?: number;
+      source?: import("@/types/api").KnowledgeSource;
+    },
+  ) =>
+    localFetch<import("@/types/api").LocalQueryResponse>(baseUrl, "/local/query", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

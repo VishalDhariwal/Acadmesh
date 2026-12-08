@@ -3,6 +3,7 @@ import { ArrowLeft, Search, Trash2 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "@/api/client";
 import { useAuth } from "@/app/auth-context";
+import { useKnowledgeSource } from "@/app/knowledge-source-context";
 import { CourseHierarchyEditor } from "@/components/academic/CourseHierarchyEditor";
 import { CourseProgressPanel } from "@/components/academic/CourseProgressPanel";
 import { Alert } from "@/components/ui/alert";
@@ -21,6 +22,7 @@ export function CourseDetailPage() {
   const { courseId } = useParams<{ courseId: string }>();
   const navigate = useNavigate();
   const { hasAnyRole } = useAuth();
+  const { source, localGatewayUrl } = useKnowledgeSource();
   const isAdmin = hasAnyRole("super_admin", "admin");
   const canManage = hasAnyRole("super_admin", "admin", "contributor");
 
@@ -92,6 +94,9 @@ export function CourseDetailPage() {
         course_id: course.id,
         query: queryText.trim(),
         mode: retrievalMode,
+        source,
+        local_gateway_url: source === "shared" ? undefined : localGatewayUrl,
+        local_course_code: course.code,
         top_k: 5,
       });
       setRetrievalRes(res);
@@ -269,6 +274,10 @@ export function CourseDetailPage() {
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <Badge variant="secondary">Intent: {retrievalRes.detected_intent}</Badge>
+                <Badge variant="outline">
+                  Sources Searched:{" "}
+                  {(retrievalRes.sources_searched || [retrievalRes.source || source]).join(" + ")}
+                </Badge>
                 <Badge variant="outline">Returned: {retrievalRes.total_returned}</Badge>
                 <Badge variant="outline">Total: {retrievalRes.timing.total_ms} ms</Badge>
                 {retrievalRes.timing.cache_hit && <Badge variant="success">Embedding Cached</Badge>}
@@ -278,31 +287,45 @@ export function CourseDetailPage() {
                   No matching chunks found in approved documents for this course.
                 </p>
               ) : (
-                retrievalRes.results.map((item) => (
-                  <div key={item.chunk_id} className="rounded-md border border-border p-3 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="secondary">{item.citation.document_title}</Badge>
-                        {item.citation.slide_number && (
-                          <Badge variant="outline">Slide {item.citation.slide_number}</Badge>
-                        )}
-                        {item.citation.page_number && (
-                          <Badge variant="outline">Page {item.citation.page_number}</Badge>
-                        )}
-                        <Badge variant="outline">{item.pedagogical_type}</Badge>
-                        {item.citation.unit && (
-                          <Badge variant="outline">
-                            Unit {item.citation.unit.unit_number ?? ""}: {item.citation.unit.title}
+                retrievalRes.results.map((item) => {
+                  const isLocal =
+                    item.knowledge_source === "local" || item.citation.knowledge_source === "local";
+                  return (
+                    <div
+                      key={item.chunk_id}
+                      className="rounded-md border border-border p-3 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant={isLocal ? "warning" : "success"}>
+                            {isLocal
+                              ? "Personal Local (Private)"
+                              : item.citation.contributor_name
+                                ? `Shared University · ${item.citation.contributor_name}`
+                                : "Shared University Library"}
                           </Badge>
-                        )}
+                          <Badge variant="secondary">{item.citation.document_title}</Badge>
+                          {item.citation.slide_number && (
+                            <Badge variant="outline">Slide {item.citation.slide_number}</Badge>
+                          )}
+                          {item.citation.page_number && (
+                            <Badge variant="outline">Page {item.citation.page_number}</Badge>
+                          )}
+                          <Badge variant="outline">{item.pedagogical_type}</Badge>
+                          {item.citation.unit && (
+                            <Badge variant="outline">
+                              Unit {item.citation.unit.unit_number ?? ""}: {item.citation.unit.title}
+                            </Badge>
+                          )}
+                        </div>
+                        <span className="text-muted-foreground">
+                          Score {item.scores.final_score.toFixed(4)}
+                        </span>
                       </div>
-                      <span className="text-muted-foreground">
-                        RRF {item.scores.rrf_score.toFixed(4)}
-                      </span>
+                      <p className="text-xs whitespace-pre-wrap leading-relaxed">{item.text}</p>
                     </div>
-                    <p className="text-xs whitespace-pre-wrap leading-relaxed">{item.text}</p>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}

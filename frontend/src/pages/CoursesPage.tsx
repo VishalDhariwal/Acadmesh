@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
-import { BookOpen, Filter, Plus, Search } from "lucide-react";
+import { BookOpen, Filter, HardDrive, Plus, Search, Upload } from "lucide-react";
 import { Link } from "react-router-dom";
-import { api, ApiError } from "@/api/client";
+import { api, ApiError, localApi } from "@/api/client";
 import { useAuth } from "@/app/auth-context";
+import { useKnowledgeSource } from "@/app/knowledge-source-context";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,8 @@ import type {
   AcademicYear,
   Course,
   CourseDiscoveryScope,
+  DocumentContentType,
+  LocalCourse,
   Semester,
   University,
 } from "@/types/api";
@@ -25,10 +28,19 @@ const SCOPE_OPTIONS: Array<{ value: CourseDiscoveryScope; label: string }> = [
 
 export function CoursesPage() {
   const { user, hasAnyRole } = useAuth();
+  const { source, setSource, localGatewayUrl } = useKnowledgeSource();
   const isAdmin = hasAnyRole("super_admin", "admin");
   const hasStudentProfile = Boolean(user?.program_id || user?.current_semester_number);
 
   const [courses, setCourses] = useState<Course[]>([]);
+  const [localCourses, setLocalCourses] = useState<LocalCourse[]>([]);
+  const [localUnavailableMsg, setLocalUnavailableMsg] = useState<string | null>(null);
+  const [localFile, setLocalFile] = useState<File | null>(null);
+  const [localCourseCode, setLocalCourseCode] = useState("");
+  const [localCourseTitle, setLocalCourseTitle] = useState("");
+  const [localDocType, setLocalDocType] = useState<DocumentContentType>("lecture_notes");
+  const [localUploading, setLocalUploading] = useState(false);
+  const [localUploadNotice, setLocalUploadNotice] = useState<string | null>(null);
   const [university, setUniversity] = useState<University | null>(null);
   const [programs, setPrograms] = useState<AcademicProgram[]>([]);
   const [academicYears, setAcademicYears] = useState<AcademicYear[]>([]);
@@ -77,19 +89,68 @@ export function CoursesPage() {
 
     try {
       const semNumParsed = sNum.trim() ? Number(sNum) : undefined;
-      const list = await api.listCourses({
-        scope: activeScope,
-        program_id: pId || undefined,
-        academic_year_id: yId || undefined,
-        semester_number: semNumParsed && !Number.isNaN(semNumParsed) ? semNumParsed : undefined,
-        academic_session: sess.trim() || undefined,
-        search: q.trim() || undefined,
-      });
-      setCourses(list);
+      if (source === "shared" || source === "both") {
+        const list = await api.listCourses({
+          scope: activeScope,
+          program_id: pId || undefined,
+          academic_year_id: yId || undefined,
+          semester_number: semNumParsed && !Number.isNaN(semNumParsed) ? semNumParsed : undefined,
+          academic_session: sess.trim() || undefined,
+          search: q.trim() || undefined,
+        });
+        setCourses(list);
+      } else {
+        setCourses([]);
+      }
+
+      if (source === "local" || source === "both") {
+        try {
+          const lList = await localApi.listCourses(localGatewayUrl, {
+            query: q.trim() || undefined,
+            semester_number:
+              semNumParsed && !Number.isNaN(semNumParsed) ? semNumParsed : undefined,
+          });
+          setLocalCourses(lList);
+          setLocalUnavailableMsg(null);
+        } catch {
+          setLocalCourses([]);
+          setLocalUnavailableMsg(
+            `SOURCE_UNAVAILABLE: Could not reach your local Mode B StudyOS runtime at ${localGatewayUrl}. Start it locally with \`python -m app.cli local-serve --port 8765\` or switch to Shared University Library.`,
+          );
+        }
+      } else {
+        setLocalCourses([]);
+        setLocalUnavailableMsg(null);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load courses");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleLocalUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!localFile || !localCourseCode.trim()) return;
+    setError(null);
+    setLocalUploadNotice(null);
+    setLocalUploading(true);
+    try {
+      const uploaded = await localApi.uploadDocument(localGatewayUrl, {
+        file: localFile,
+        course_code: localCourseCode.trim().toUpperCase(),
+        course_title: localCourseTitle.trim() || undefined,
+        content_type: localDocType,
+      });
+      setLocalUploadNotice(
+        `Indexed "${uploaded.title}" privately into local course ${uploaded.course_code} (${uploaded.chunk_count} chunks, never published to shared library).`,
+      );
+      setLocalFile(null);
+      await fetchFilteredCourses();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to ingest into Mode B local runtime");
+    } finally {
+      setLocalUploading(false);
     }
   };
 
@@ -111,7 +172,7 @@ export function CoursesPage() {
 
   useEffect(() => {
     fetchFilteredCourses();
-  }, [scope, filterProgramId, filterYearId, filterSemNumber]);
+  }, [scope, filterProgramId, filterYearId, filterSemNumber, source, localGatewayUrl]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -265,6 +326,84 @@ export function CoursesPage() {
       </Card>
 
       {error && <Alert variant="destructive">{error}</Alert>}
+      {localUploadNotice && <Alert>{localUploadNotice}</Alert>}
+      {localUnavailableMsg && (
+        <Alert variant="destructive">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <span>{localUnavailableMsg}</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setSource("shared")}
+            >
+              Switch to Shared University Library
+            </Button>
+          </div>
+        </Alert>
+      )}
+
+      {source !== "shared" && !localUnavailableMsg && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <HardDrive className="h-4 w-4" />
+              Add Personal Document to Local Mode B Store (Private)
+            </CardTitle>
+            <CardDescription>
+              Files ingested here stay strictly on your local machine ({localGatewayUrl}) and are
+              never auto-published to the shared university library.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleLocalUpload} className="grid gap-3 md:grid-cols-4 items-end">
+              <div className="space-y-1">
+                <Label className="text-xs">Course Code</Label>
+                <Input
+                  required
+                  placeholder="CS301"
+                  value={localCourseCode}
+                  onChange={(e) => setLocalCourseCode(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Course Title (if new)</Label>
+                <Input
+                  placeholder="Automata Theory"
+                  value={localCourseTitle}
+                  onChange={(e) => setLocalCourseTitle(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Document Type</Label>
+                <Select
+                  value={localDocType}
+                  onChange={(e) => setLocalDocType(e.target.value as DocumentContentType)}
+                >
+                  <option value="lecture_notes">Personal Notes</option>
+                  <option value="reference_book">Reference Material</option>
+                  <option value="pyq">Practice / PYQs</option>
+                  <option value="other">Other</option>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">PDF / PPTX / DOCX / TXT</Label>
+                <Input
+                  type="file"
+                  accept=".pdf,.pptx,.docx,.txt"
+                  onChange={(e) => setLocalFile(e.target.files?.[0] || null)}
+                />
+              </div>
+              <div className="md:col-span-4 flex justify-end">
+                <Button type="submit" size="sm" disabled={localUploading || !localFile || !localCourseCode}>
+                  <Upload className="h-3.5 w-3.5" />
+                  {localUploading ? "Indexing Locally..." : "Ingest Privately (Mode B)"}
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
+      )}
 
       {isAdmin && (
         <Card>
@@ -380,11 +519,15 @@ export function CoursesPage() {
 
       {loading ? (
         <p className="text-sm text-muted-foreground">Loading courses...</p>
-      ) : courses.length === 0 ? (
+      ) : courses.length === 0 && localCourses.length === 0 ? (
         <Card>
           <CardContent className="p-8 text-center text-sm text-muted-foreground space-y-2">
-            <p>No courses match the active academic filter.</p>
-            {scope !== "all_semesters" && (
+            <p>
+              {source === "local"
+                ? "No personal local courses found in Mode B storage yet."
+                : "No courses match the active academic filter."}
+            </p>
+            {scope !== "all_semesters" && source !== "local" && (
               <Button variant="outline" size="sm" onClick={() => setScope("all_semesters")}>
                 Browse All Semesters
               </Button>
@@ -392,60 +535,100 @@ export function CoursesPage() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {courses.map((course) => (
-            <Link key={course.id} to={`/courses/${course.id}`}>
-              <Card className="h-full hover:border-primary/60 transition-colors">
-                <CardHeader>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <Badge variant="secondary">{course.code}</Badge>
-                      {course.academic_session && (
-                        <Badge variant="outline">{course.academic_session}</Badge>
+        <div className="space-y-6">
+          {courses.length > 0 && (
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {courses.map((course) => (
+                <Link key={course.id} to={`/courses/${course.id}`}>
+                  <Card className="h-full hover:border-primary/60 transition-colors">
+                    <CardHeader>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <Badge variant="secondary">{course.code}</Badge>
+                          <Badge variant="outline">Shared Library</Badge>
+                          {course.academic_session && (
+                            <Badge variant="outline">{course.academic_session}</Badge>
+                          )}
+                        </div>
+                        <Badge variant={course.is_published ? "success" : "warning"}>
+                          {course.is_published ? "Published" : "Draft"}
+                        </Badge>
+                      </div>
+                      <CardTitle className="pt-2 flex items-center gap-2">
+                        <BookOpen className="h-4 w-4 text-primary shrink-0" />
+                        <span className="truncate">{course.title}</span>
+                      </CardTitle>
+                      <CardDescription className="line-clamp-2">
+                        {[
+                          course.program_name,
+                          course.academic_year_label,
+                          course.semester_label,
+                          course.section,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") ||
+                          course.description ||
+                          "University shared course"}
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="flex items-center justify-between text-xs text-muted-foreground border-t border-border/60 pt-3">
+                      <span>{course.unit_count} units</span>
+                      <span>{course.topic_count} topics</span>
+                      <span>{course.document_count} docs</span>
+                      {course.access_policy === "enrollment_required" && !course.is_enrolled && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={async (e) => {
+                            e.preventDefault();
+                            await api.enrollCourse(course.id);
+                            await fetchFilteredCourses();
+                          }}
+                        >
+                          Enroll
+                        </Button>
                       )}
-                    </div>
-                    <Badge variant={course.is_published ? "success" : "warning"}>
-                      {course.is_published ? "Published" : "Draft"}
-                    </Badge>
-                  </div>
-                  <CardTitle className="pt-2 flex items-center gap-2">
-                    <BookOpen className="h-4 w-4 text-primary shrink-0" />
-                    <span className="truncate">{course.title}</span>
-                  </CardTitle>
-                  <CardDescription className="line-clamp-2">
-                    {[
-                      course.program_name,
-                      course.academic_year_label,
-                      course.semester_label,
-                      course.section,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ") ||
-                      course.description ||
-                      "University shared course"}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="flex items-center justify-between text-xs text-muted-foreground border-t border-border/60 pt-3">
-                  <span>{course.unit_count} units</span>
-                  <span>{course.topic_count} topics</span>
-                  <span>{course.document_count} docs</span>
-                  {course.access_policy === "enrollment_required" && !course.is_enrolled && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={async (e) => {
-                        e.preventDefault();
-                        await api.enrollCourse(course.id);
-                        await fetchFilteredCourses();
-                      }}
-                    >
-                      Enroll
-                    </Button>
-                  )}
-                </CardContent>
-              </Card>
-            </Link>
-          ))}
+                    </CardContent>
+                  </Card>
+                </Link>
+              ))}
+            </div>
+          )}
+
+          {localCourses.length > 0 && (
+            <div className="space-y-3">
+              <h2 className="text-sm font-semibold text-muted-foreground flex items-center gap-2">
+                <HardDrive className="h-4 w-4" />
+                My Personal Local Courses (Mode B — Strictly Private)
+              </h2>
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {localCourses.map((lc) => (
+                  <Card key={lc.id} className="h-full border-dashed">
+                    <CardHeader>
+                      <div className="flex items-center justify-between gap-2">
+                        <Badge variant="secondary">{lc.code}</Badge>
+                        <Badge variant="outline">Personal Local (Private)</Badge>
+                      </div>
+                      <CardTitle className="pt-2 flex items-center gap-2">
+                        <HardDrive className="h-4 w-4 text-primary shrink-0" />
+                        <span className="truncate">{lc.title}</span>
+                      </CardTitle>
+                      <CardDescription>
+                        {[lc.program_name, lc.semester_label, lc.academic_session]
+                          .filter(Boolean)
+                          .join(" · ") || "Private local knowledge repository"}
+                      </CardDescription>
+                    </CardHeader>
+                    <CardContent className="flex items-center justify-between text-xs text-muted-foreground border-t border-border/60 pt-3">
+                      <span>{lc.document_count} local docs</span>
+                      <span>{lc.note_count} private notes</span>
+                      <span>{lc.chunk_count} local chunks</span>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { api } from "@/api/client";
+import { api, localApi } from "@/api/client";
 import { AuthProvider } from "@/app/auth-context";
+import { KnowledgeSourceProvider } from "@/app/knowledge-source-context";
+import { AppShell } from "@/components/layout/AppShell";
 import { AppRoutes } from "@/App";
 import { CourseHierarchyEditor } from "@/components/academic/CourseHierarchyEditor";
 import { CourseProgressPanel } from "@/components/academic/CourseProgressPanel";
@@ -589,5 +591,87 @@ describe("StudyOS Frontend Phase 1", () => {
     });
     expect(screen.getByText(/MCP Available/i)).toBeInTheDocument();
     expect(screen.getByText(/Monsoon 2026/i)).toBeInTheDocument();
+  });
+
+  it("renders Knowledge Source Selector in AppShell, explicit unavailable state in CoursesPage, and Mode A/B/C in MCPConfigPage", async () => {
+    vi.spyOn(api, "getUniversity").mockResolvedValue({
+      id: "u1",
+      name: "Bennett University",
+      slug: "bennett-university",
+      email_domains: ["bennett.edu.in"],
+      is_active: true,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    });
+    vi.spyOn(api, "listPrograms").mockResolvedValue([]);
+    vi.spyOn(api, "listAcademicYears").mockResolvedValue([]);
+    vi.spyOn(api, "listSemesters").mockResolvedValue([]);
+    vi.spyOn(api, "listCourses").mockResolvedValue([
+      {
+        id: "c1",
+        university_id: "u1",
+        program_id: "p1",
+        semester_id: "s5",
+        program_name: "B.Tech CSE",
+        academic_year_label: "2026-27",
+        semester_label: "Semester 5",
+        academic_session: "Monsoon 2026",
+        code: "CS301",
+        title: "Automata Theory",
+        slug: "cs301",
+        description: null,
+        access_policy: "university_open",
+        is_published: true,
+        active_version_id: null,
+        unit_count: 1,
+        topic_count: 2,
+        document_count: 1,
+        is_enrolled: true,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    vi.spyOn(localApi, "probeHealth").mockRejectedValue(new Error("offline"));
+    vi.spyOn(localApi, "listCourses").mockRejectedValue(new Error("offline"));
+    vi.spyOn(api, "listMcpTokens").mockResolvedValue([]);
+
+    render(
+      <MemoryRouter initialEntries={["/courses"]}>
+        <AuthProvider>
+          <KnowledgeSourceProvider>
+            <Routes>
+              <Route element={<AppShell />}>
+                <Route path="/courses" element={<CoursesPage />} />
+              </Route>
+            </Routes>
+          </KnowledgeSourceProvider>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Shared University Library/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/My Local Knowledge/i)).toBeInTheDocument();
+    expect(screen.getByText(/Both Sources/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Both Sources/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/SOURCE_UNAVAILABLE/i)).toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole("button", { name: /Switch to Shared University Library/i }),
+    ).toBeInTheDocument();
+
+    render(
+      <MemoryRouter>
+        <MCPConfigPage />
+      </MemoryRouter>,
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/Mode A: Remote Shared MCP Snippet/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/Mode B: Private Local Knowledge MCP/i)).toBeInTheDocument();
+    expect(screen.getByText(/Mode C: Combined Local \+ Shared MCP Bridge/i)).toBeInTheDocument();
   });
 });

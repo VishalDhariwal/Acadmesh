@@ -4,7 +4,7 @@ import functools
 import json
 from collections import deque
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -14,28 +14,39 @@ from sqlalchemy import func, select
 from app.mcp.context import get_current_mcp_user, get_mcp_db_session
 from app.models.academic import (
     AcademicProgram,
+    AcademicYear,
     CourseUnit,
-    Semester,
     Subtopic,
     Topic,
     TopicPrerequisite,
+    University,
 )
 from app.models.documents import Document, DocumentChunk
 from app.models.learning import StudentTopicStatus
 from app.schemas.progress import UpdateTopicProgressRequest
-from app.schemas.retrieval import RetrievalQueryRequest
+from app.schemas.retrieval import KnowledgeSource, RetrievalQueryRequest
 from app.services import academic_service, progress_service
-from app.services.retrieval.engine import retrieve_course_material
+from app.services.source_router import (
+    build_source_unavailable_exception,
+    execute_remote_source_retrieval,
+    fetch_local_courses_from_gateway,
+)
 
 
-def _mcp_error(code: str, message: str, suggested_action: str | None = None) -> dict[str, Any]:
-    return {
-        "error": {
-            "code": code,
-            "message": message,
-            "suggested_action": suggested_action,
-        }
+def _mcp_error(
+    code: str,
+    message: str,
+    suggested_action: str | None = None,
+    unavailable_source: str | None = None,
+) -> dict[str, Any]:
+    err: dict[str, Any] = {
+        "code": code,
+        "message": message,
+        "suggested_action": suggested_action,
     }
+    if unavailable_source is not None:
+        err["unavailable_source"] = unavailable_source
+    return {"error": err}
 
 
 def _parse_uuid(value: str, field_name: str) -> UUID:
@@ -49,15 +60,16 @@ def _http_exc_to_mcp_error(exc: HTTPException) -> dict[str, Any]:
     if isinstance(exc.detail, dict):
         code = str(exc.detail.get("code", "REQUEST_ERROR"))
         msg = str(exc.detail.get("message", "Request failed"))
+        action = exc.detail.get("suggested_action")
+        unavailable_source = exc.detail.get("unavailable_source")
     else:
         code = "REQUEST_ERROR"
         msg = str(exc.detail)
-    action = (
-        "Call list_courses to inspect accessible courses."
-        if exc.status_code in (403, 404)
-        else None
-    )
-    return _mcp_error(code, msg, action)
+        action = None
+        unavailable_source = None
+    if action is None and exc.status_code in (403, 404):
+        action = "Call list_courses to inspect accessible courses."
+    return _mcp_error(code, msg, action, unavailable_source=unavailable_source)
 
 
 def _mcp_guarded(fn: Callable[..., Awaitable[dict[str, Any]]]):
@@ -94,6 +106,8 @@ def _format_retrieval_response(
             "course_id": str(res.course_id),
             "query": res.query,
             "detected_intent": res.detected_intent,
+            "source": res.source,
+            "sources_searched": list(res.sources_searched),
             "total_returned": 0,
             "truncated_by_budget": False,
             "topic_context": topic_ctx,
@@ -104,6 +118,7 @@ def _format_retrieval_response(
     formatted_items = [
         {
             "chunk_id": str(r.chunk_id),
+            "knowledge_source": r.knowledge_source,
             "text": r.text,
             "pedagogical_type": r.pedagogical_type,
             "is_adjacent_expansion": r.is_adjacent_expansion,
@@ -140,6 +155,8 @@ def _format_retrieval_response(
         "course_id": str(res.course_id),
         "query": res.query,
         "detected_intent": res.detected_intent,
+        "source": res.source,
+        "sources_searched": list(res.sources_searched),
         "total_returned": len(selected_items),
         "truncated_by_budget": truncated_by_budget,
         "topic_context": topic_ctx,
@@ -154,63 +171,176 @@ def register_studyos_tools(mcp: MCPServer) -> None:
 
     @mcp.tool(
         description=(
-            "List university courses accessible to the authenticated student. "
-            "Filter optionally by program_code, semester_number, only_enrolled, or query."
+            "List academic courses filtered by university, program, academic_year, semester, "
+            "academic_session, scope ('my_semester' | 'my_academic_year' | 'all_semesters'), "
+            "source ('shared' | 'local' | 'both'), only_enrolled, or query."
         )
     )
     @_mcp_guarded
     async def list_courses(
+        university: str | None = None,
+        program: str | None = None,
         program_code: str | None = None,
+        academic_year: str | None = None,
+        semester: int | None = None,
         semester_number: int | None = None,
+        academic_session: str | None = None,
+        scope: Literal["my_semester", "my_academic_year", "all_semesters"] | None = None,
+        source: KnowledgeSource = "shared",
+        local_gateway_url: str | None = None,
         only_enrolled: bool = False,
         query: str | None = None,
         limit: int = 20,
     ) -> dict[str, Any]:
         user = get_current_mcp_user("mcp:read")
         safe_limit = max(1, min(limit, 50))
-        async with get_mcp_db_session() as db:
-            program_id = None
-            if program_code:
-                prog = await db.scalar(
-                    select(AcademicProgram).where(
-                        AcademicProgram.university_id == user.university_id,
-                        func.upper(AcademicProgram.code) == program_code.strip().upper(),
-                    )
-                )
-                if prog is None:
-                    return {"courses": [], "total": 0}
-                program_id = prog.id
+        eff_program = program or program_code
+        eff_sem = semester if semester is not None else semester_number
 
-            courses = await academic_service.list_courses(
-                db, user=user, program_id=program_id, search=query
+        if source in {"local", "both"} and not local_gateway_url:
+            raise build_source_unavailable_exception(
+                unavailable_source="local",
+                message=(
+                    f"Knowledge source '{source}' requires a connected local Mode B runtime "
+                    "or local StudyOS MCP server."
+                ),
+                suggested_action=(
+                    "Start local Mode B (`python -m app.cli local-serve`), pass "
+                    "local_gateway_url, connect `local-mcp-stdio`, or use source='shared'."
+                ),
             )
-            if semester_number is not None:
-                sem_ids = set(
-                    await db.scalars(select(Semester.id).where(Semester.number == semester_number))
-                )
-                courses = [c for c in courses if c.semester_id in sem_ids]
-            if only_enrolled:
-                courses = [c for c in courses if c.is_enrolled]
 
-            sliced = courses[:safe_limit]
-            return {
-                "total": len(courses),
-                "courses": [
-                    {
-                        "id": str(c.id),
-                        "code": c.code,
-                        "title": c.title,
-                        "program": c.program_name,
-                        "semester": c.semester_label,
-                        "access_policy": c.access_policy,
-                        "is_enrolled": c.is_enrolled,
-                        "unit_count": c.unit_count,
-                        "topic_count": c.topic_count,
-                        "document_count": c.document_count,
+        merged_courses: list[dict[str, Any]] = []
+        sources_searched: list[str] = []
+
+        async with get_mcp_db_session() as db:
+            uni_row = await db.get(University, user.university_id)
+            if university and uni_row is not None:
+                u_norm = university.strip().lower()
+                if u_norm not in {uni_row.slug.lower(), uni_row.name.lower()}:
+                    return {
+                        "source": source,
+                        "sources_searched": ["shared"] if source != "local" else [],
+                        "courses": [],
+                        "total": 0,
                     }
-                    for c in sliced
-                ],
-            }
+
+            if source in {"shared", "both"}:
+                sources_searched.append("shared")
+                program_id = None
+                if eff_program:
+                    prog = await db.scalar(
+                        select(AcademicProgram).where(
+                            AcademicProgram.university_id == user.university_id,
+                            (func.upper(AcademicProgram.code) == eff_program.strip().upper())
+                            | (func.lower(AcademicProgram.name) == eff_program.strip().lower()),
+                        )
+                    )
+                    if prog is None:
+                        if source == "shared":
+                            return {
+                                "source": source,
+                                "sources_searched": ["shared"],
+                                "courses": [],
+                                "total": 0,
+                            }
+                        program_id = UUID(int=0)  # no shared match, still check local
+                    else:
+                        program_id = prog.id
+
+                academic_year_id = None
+                if academic_year:
+                    yr = await db.scalar(
+                        select(AcademicYear).where(
+                            AcademicYear.university_id == user.university_id,
+                            func.lower(AcademicYear.label) == academic_year.strip().lower(),
+                        )
+                    )
+                    if yr is None:
+                        if source == "shared":
+                            return {
+                                "source": source,
+                                "sources_searched": ["shared"],
+                                "courses": [],
+                                "total": 0,
+                            }
+                        academic_year_id = UUID(int=0)
+                    else:
+                        academic_year_id = yr.id
+
+                if program_id != UUID(int=0) and academic_year_id != UUID(int=0):
+                    shared_courses = await academic_service.list_courses(
+                        db,
+                        user=user,
+                        program_id=program_id,
+                        academic_year_id=academic_year_id,
+                        semester_number=eff_sem,
+                        academic_session=academic_session,
+                        scope=scope,
+                        search=query,
+                    )
+                    if only_enrolled:
+                        shared_courses = [c for c in shared_courses if c.is_enrolled]
+
+                    merged_courses.extend(
+                        {
+                            "id": str(c.id),
+                            "code": c.code,
+                            "title": c.title,
+                            "university": uni_row.name if uni_row else None,
+                            "program": c.program_name,
+                            "academic_year": c.academic_year_label,
+                            "semester": c.semester_label,
+                            "semester_number": c.semester_number,
+                            "academic_session": c.academic_session,
+                            "knowledge_source": "shared",
+                            "access_policy": c.access_policy,
+                            "is_enrolled": c.is_enrolled,
+                            "unit_count": c.unit_count,
+                            "topic_count": c.topic_count,
+                            "document_count": c.document_count,
+                        }
+                        for c in shared_courses
+                    )
+
+        if source in {"local", "both"} and local_gateway_url:
+            local_items = await fetch_local_courses_from_gateway(
+                gateway_url=local_gateway_url,
+                program=eff_program,
+                academic_year=academic_year,
+                semester_number=eff_sem,
+                academic_session=academic_session,
+                query=query,
+            )
+            sources_searched.append("local")
+            merged_courses.extend(
+                {
+                    "id": str(c.id),
+                    "code": c.code,
+                    "title": c.title,
+                    "university": c.university_name,
+                    "program": c.program_name,
+                    "academic_year": c.academic_year_label,
+                    "semester": c.semester_label,
+                    "semester_number": c.semester_number,
+                    "academic_session": c.academic_session,
+                    "knowledge_source": "local",
+                    "access_policy": "private_local",
+                    "is_enrolled": True,
+                    "unit_count": 0,
+                    "topic_count": 0,
+                    "document_count": c.document_count,
+                    "note_count": c.note_count,
+                }
+                for c in local_items
+            )
+
+        return {
+            "source": source,
+            "sources_searched": sources_searched,
+            "total": len(merged_courses),
+            "courses": merged_courses[:safe_limit],
+        }
 
     @mcp.tool(
         description=(
@@ -471,8 +601,9 @@ def register_studyos_tools(mcp: MCPServer) -> None:
 
     @mcp.tool(
         description=(
-            "Hybrid search across a course's verified professor notes, PPTs, syllabus, and PYQs. "
-            "Supports optional intent override, unit/topic filtering, and strict source citations."
+            "Hybrid search across course materials with explicit source selection "
+            "('shared', 'local', or 'both'), optional intent override, unit/topic filtering, "
+            "and strict source provenance citations."
         )
     )
     @_mcp_guarded
@@ -483,6 +614,9 @@ def register_studyos_tools(mcp: MCPServer) -> None:
         unit_id: str | None = None,
         topic_id: str | None = None,
         content_types: list[str] | None = None,
+        source: KnowledgeSource = "shared",
+        local_gateway_url: str | None = None,
+        local_course_code: str | None = None,
         top_k: int = 6,
         max_chars: int = 10000,
     ) -> dict[str, Any]:
@@ -494,17 +628,20 @@ def register_studyos_tools(mcp: MCPServer) -> None:
             unit_id=_parse_uuid(unit_id, "unit_id") if unit_id else None,
             topic_id=_parse_uuid(topic_id, "topic_id") if topic_id else None,
             content_types=content_types,
+            source=source,
+            local_gateway_url=local_gateway_url,
+            local_course_code=local_course_code,
             top_k=max(1, min(top_k, 12)),
             max_chars=max(1000, min(max_chars, 20000)),
         )
         async with get_mcp_db_session() as db:
-            res = await retrieve_course_material(db, user=user, payload=req)
+            res = await execute_remote_source_retrieval(db, user=user, payload=req)
             return _format_retrieval_response(res, max_chars=req.max_chars)
 
     @mcp.tool(
         description=(
             "Retrieve grounded definitions, explanations, topic outline, and prerequisites "
-            "for explaining an academic concept from the professor's materials."
+            "from selected source ('shared', 'local', or 'both')."
         )
     )
     @_mcp_guarded
@@ -514,6 +651,9 @@ def register_studyos_tools(mcp: MCPServer) -> None:
         unit_id: str | None = None,
         topic_id: str | None = None,
         include_prerequisites: bool = True,
+        source: KnowledgeSource = "shared",
+        local_gateway_url: str | None = None,
+        local_course_code: str | None = None,
         top_k: int = 5,
         max_chars: int = 10000,
     ) -> dict[str, Any]:
@@ -524,11 +664,14 @@ def register_studyos_tools(mcp: MCPServer) -> None:
             intent="learn_concept",
             unit_id=_parse_uuid(unit_id, "unit_id") if unit_id else None,
             topic_id=_parse_uuid(topic_id, "topic_id") if topic_id else None,
+            source=source,
+            local_gateway_url=local_gateway_url,
+            local_course_code=local_course_code,
             top_k=max(1, min(top_k, 10)),
             max_chars=max(1000, min(max_chars, 20000)),
         )
         async with get_mcp_db_session() as db:
-            res = await retrieve_course_material(db, user=user, payload=req)
+            res = await execute_remote_source_retrieval(db, user=user, payload=req)
             return _format_retrieval_response(
                 res,
                 max_chars=req.max_chars,
@@ -538,7 +681,7 @@ def register_studyos_tools(mcp: MCPServer) -> None:
     @mcp.tool(
         description=(
             "Retrieve course formulas, theorems, identities, and step-by-step derivations "
-            "with citations."
+            "from 'shared', 'local', or 'both' sources with citations."
         )
     )
     @_mcp_guarded
@@ -547,6 +690,8 @@ def register_studyos_tools(mcp: MCPServer) -> None:
         query: str,
         topic_id: str | None = None,
         include_derivation: bool = True,
+        source: KnowledgeSource = "shared",
+        local_gateway_url: str | None = None,
         top_k: int = 5,
         max_chars: int = 10000,
     ) -> dict[str, Any]:
@@ -557,16 +702,19 @@ def register_studyos_tools(mcp: MCPServer) -> None:
             intent="learn_derivation" if include_derivation else "learn_formula",
             topic_id=_parse_uuid(topic_id, "topic_id") if topic_id else None,
             include_adjacent=include_derivation,
+            source=source,
+            local_gateway_url=local_gateway_url,
             top_k=max(1, min(top_k, 10)),
             max_chars=max(1000, min(max_chars, 20000)),
         )
         async with get_mcp_db_session() as db:
-            res = await retrieve_course_material(db, user=user, payload=req)
+            res = await execute_remote_source_retrieval(db, user=user, payload=req)
             return _format_retrieval_response(res, max_chars=req.max_chars)
 
     @mcp.tool(
         description=(
-            "Retrieve worked examples and solved numerical problems from course slides and notes."
+            "Retrieve worked examples and solved numerical problems from 'shared', "
+            "'local', or 'both'."
         )
     )
     @_mcp_guarded
@@ -575,6 +723,8 @@ def register_studyos_tools(mcp: MCPServer) -> None:
         query: str,
         topic_id: str | None = None,
         unit_id: str | None = None,
+        source: KnowledgeSource = "shared",
+        local_gateway_url: str | None = None,
         top_k: int = 5,
         max_chars: int = 10000,
     ) -> dict[str, Any]:
@@ -585,17 +735,19 @@ def register_studyos_tools(mcp: MCPServer) -> None:
             intent="solve_numerical",
             topic_id=_parse_uuid(topic_id, "topic_id") if topic_id else None,
             unit_id=_parse_uuid(unit_id, "unit_id") if unit_id else None,
+            source=source,
+            local_gateway_url=local_gateway_url,
             top_k=max(1, min(top_k, 10)),
             max_chars=max(1000, min(max_chars, 20000)),
         )
         async with get_mcp_db_session() as db:
-            res = await retrieve_course_material(db, user=user, payload=req)
+            res = await execute_remote_source_retrieval(db, user=user, payload=req)
             return _format_retrieval_response(res, max_chars=req.max_chars)
 
     @mcp.tool(
         description=(
-            "Retrieve previous-year exam questions (PYQs) filtered by course, unit, or topic "
-            "with source citations."
+            "Retrieve previous-year exam questions (PYQs) filtered by course, unit, topic, "
+            "and source ('shared' | 'local' | 'both') with source citations."
         )
     )
     @_mcp_guarded
@@ -604,6 +756,8 @@ def register_studyos_tools(mcp: MCPServer) -> None:
         query: str | None = None,
         unit_id: str | None = None,
         topic_id: str | None = None,
+        source: KnowledgeSource = "shared",
+        local_gateway_url: str | None = None,
         top_k: int = 8,
         max_chars: int = 10000,
     ) -> dict[str, Any]:
@@ -616,23 +770,26 @@ def register_studyos_tools(mcp: MCPServer) -> None:
             unit_id=_parse_uuid(unit_id, "unit_id") if unit_id else None,
             topic_id=_parse_uuid(topic_id, "topic_id") if topic_id else None,
             content_types=["pyq"],
+            source=source,
+            local_gateway_url=local_gateway_url,
             top_k=max(1, min(top_k, 15)),
             max_chars=max(1000, min(max_chars, 20000)),
         )
         async with get_mcp_db_session() as db:
-            res = await retrieve_course_material(db, user=user, payload=req)
+            res = await execute_remote_source_retrieval(db, user=user, payload=req)
             return _format_retrieval_response(res, max_chars=req.max_chars)
 
     @mcp.tool(
         description=(
-            "Get a concise revision summary, key subtopics, and supporting professor excerpts "
-            "for a topic."
+            "Get a concise revision summary, key subtopics, and supporting excerpts for a topic."
         )
     )
     @_mcp_guarded
     async def get_topic_summary(
         course_id: str,
         topic_id: str,
+        source: KnowledgeSource = "shared",
+        local_gateway_url: str | None = None,
         max_chars: int = 8000,
     ) -> dict[str, Any]:
         user = get_current_mcp_user("mcp:read")
@@ -656,12 +813,16 @@ def register_studyos_tools(mcp: MCPServer) -> None:
                 query=topic.title,
                 intent="revise_topic",
                 topic_id=tid,
+                source=source,
+                local_gateway_url=local_gateway_url,
                 top_k=4,
                 max_chars=max(1000, min(max_chars, 16000)),
             )
-            res = await retrieve_course_material(db, user=user, payload=req)
+            res = await execute_remote_source_retrieval(db, user=user, payload=req)
             formatted = _format_retrieval_response(res, max_chars=req.max_chars)
             return {
+                "source": res.source,
+                "sources_searched": list(res.sources_searched),
                 "topic": {
                     "id": str(topic.id),
                     "title": topic.title,

@@ -72,6 +72,42 @@ export function MCPConfigPage() {
     2,
   );
 
+  const localStdioConfigSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        "studyos-local": {
+          command: "python",
+          args: ["-m", "app.cli", "local-mcp-stdio", "--kb-dir", "~/.studyos/local_kb"],
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  const combinedBridgeSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        "studyos-combined": {
+          command: "python",
+          args: [
+            "-m",
+            "app.cli",
+            "local-mcp-stdio",
+            "--kb-dir",
+            "~/.studyos/local_kb",
+            "--shared-url",
+            mcpEndpoint.replace(/\/mcp$/, ""),
+            "--shared-token",
+            createdRawToken || "<YOUR_STUDYOS_MCP_TOKEN>",
+          ],
+        },
+      },
+    },
+    null,
+    2,
+  );
+
   return (
     <div className="space-y-6">
       <div>
@@ -166,8 +202,10 @@ export function MCPConfigPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Client JSON Config Snippet</CardTitle>
-            <CardDescription>For Cursor, Claude Code, Gemini CLI, or mcp-remote</CardDescription>
+            <CardTitle>Mode A: Remote Shared MCP Snippet</CardTitle>
+            <CardDescription>
+              Connect directly to the shared university library (source=&ldquo;shared&rdquo;)
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <pre className="rounded-md border border-border bg-muted/40 p-3 text-xs overflow-x-auto font-mono">
@@ -175,6 +213,46 @@ export function MCPConfigPage() {
             </pre>
             <Button variant="outline" size="sm" onClick={() => handleCopy(clientConfigSnippet)}>
               <Copy className="h-3.5 w-3.5" /> Copy Config
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Mode B: Private Local Knowledge MCP (stdio)</CardTitle>
+            <CardDescription>
+              Keep personal notes &amp; PDFs strictly private on your machine (source=&ldquo;local&rdquo;)
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <pre className="rounded-md border border-border bg-muted/40 p-3 text-xs overflow-x-auto font-mono">
+              {localStdioConfigSnippet}
+            </pre>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => handleCopy(localStdioConfigSnippet)}
+            >
+              <Copy className="h-3.5 w-3.5" /> Copy Local Config
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Mode C: Combined Local + Shared MCP Bridge</CardTitle>
+            <CardDescription>
+              Retrieve across both sources with preserved provenance (source=&ldquo;both&rdquo;)
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <pre className="rounded-md border border-border bg-muted/40 p-3 text-xs overflow-x-auto font-mono">
+              {combinedBridgeSnippet}
+            </pre>
+            <Button variant="outline" size="sm" onClick={() => handleCopy(combinedBridgeSnippet)}>
+              <Copy className="h-3.5 w-3.5" /> Copy Combined Config
             </Button>
           </CardContent>
         </Card>

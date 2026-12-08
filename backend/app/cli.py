@@ -4,23 +4,32 @@ import argparse
 import asyncio
 import getpass
 import json
+import logging
+import sys
 from pathlib import Path
 from typing import cast
 
 import httpx
+import uvicorn
 from sqlalchemy import select
 
 from app.core.database import AsyncSessionLocal
+from app.local_app import create_local_app
+from app.local_mcp import create_local_mcp_server
 from app.models.academic import AcademicProgram, AcademicYear, Semester
 from app.schemas.documents import DocumentContentType
+from app.schemas.local_kb import LocalNoteCreate
 from app.schemas.packages import (
     LocalDocumentInput,
     PackageAcademicClassification,
     PackageHierarchy,
     PackageMode,
 )
+from app.schemas.retrieval import KnowledgeSource
 from app.services.auth_service import create_or_promote_admin, ensure_default_university
+from app.services.local_knowledge_service import LocalKnowledgeStore
 from app.services.package_service import build_course_package, inspect_and_self_check_package
+from app.services.source_router import execute_local_runtime_retrieval
 
 
 async def _seed_admin(email: str, password: str, full_name: str) -> None:
@@ -217,6 +226,83 @@ def _cmd_publish_package(args: argparse.Namespace) -> int:
     return 0 if response.status_code < 400 else 1
 
 
+def _cmd_local_init(args: argparse.Namespace) -> int:
+    store = LocalKnowledgeStore(kb_dir=args.kb_dir)
+    print(json.dumps(store.get_health().model_dump(mode="json"), indent=2))
+    return 0
+
+
+def _cmd_local_ingest(args: argparse.Namespace) -> int:
+    store = LocalKnowledgeStore(kb_dir=args.kb_dir)
+    file_path = Path(args.file).expanduser().resolve()
+    res = store.ingest_document(
+        course_code=args.course_code,
+        course_title=args.course_title,
+        filename=file_path.name,
+        raw_bytes=file_path.read_bytes(),
+        content_type=cast(DocumentContentType, args.content_type),
+        title=args.title,
+        unit_title=args.unit_title,
+        topic_title=args.topic_title,
+    )
+    print(json.dumps(res.model_dump(mode="json"), indent=2))
+    return 0
+
+
+def _cmd_local_note(args: argparse.Namespace) -> int:
+    store = LocalKnowledgeStore(kb_dir=args.kb_dir)
+    note = store.create_note(
+        LocalNoteCreate(
+            course_code=args.course_code,
+            title=args.title,
+            content_md=args.content,
+            unit_title=args.unit_title,
+            topic_title=args.topic_title,
+        )
+    )
+    print(json.dumps(note.model_dump(mode="json"), indent=2))
+    return 0
+
+
+def _cmd_local_query(args: argparse.Namespace) -> int:
+    store = LocalKnowledgeStore(kb_dir=args.kb_dir)
+    res = asyncio.run(
+        execute_local_runtime_retrieval(
+            store,
+            query=args.query,
+            source=cast(KnowledgeSource, args.source),
+            course_code=args.course_code,
+            top_k=args.top_k,
+            shared_url=args.shared_url,
+            shared_token=args.shared_token,
+        )
+    )
+    print(json.dumps(res.model_dump(mode="json"), indent=2))
+    return 0
+
+
+def _cmd_local_serve(args: argparse.Namespace) -> int:
+    local_app = create_local_app(
+        kb_dir=args.kb_dir,
+        shared_url=args.shared_url,
+        shared_token=args.shared_token,
+    )
+    uvicorn.run(local_app, host=args.host, port=args.port, log_level="info")
+    return 0
+
+
+def _cmd_local_mcp_stdio(args: argparse.Namespace) -> int:
+    # MCP stdio requires stdout exclusively for JSON-RPC frames; direct logs to stderr.
+    logging.basicConfig(stream=sys.stderr, level=logging.WARNING, force=True)
+    server = create_local_mcp_server(
+        kb_dir=args.kb_dir,
+        shared_url=args.shared_url,
+        shared_token=args.shared_token,
+    )
+    asyncio.run(server.run_stdio_async())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="StudyOS administrative & contributor CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -276,6 +362,58 @@ def build_parser() -> argparse.ArgumentParser:
     pub.add_argument("--changelog", default=None)
     pub.add_argument("--dry-run", action="store_true")
 
+    linit = subparsers.add_parser("local-init", help="Initialize private Mode B local KB store")
+    linit.add_argument("--kb-dir", default=None)
+
+    ling = subparsers.add_parser(
+        "local-ingest", help="Ingest personal PDF/PPTX/DOCX/TXT into private Mode B storage"
+    )
+    ling.add_argument("--kb-dir", default=None)
+    ling.add_argument("--course-code", required=True)
+    ling.add_argument("--course-title", default=None)
+    ling.add_argument("--file", required=True)
+    ling.add_argument("--content-type", default="lecture_notes")
+    ling.add_argument("--title", default=None)
+    ling.add_argument("--unit-title", default=None)
+    ling.add_argument("--topic-title", default=None)
+
+    lnote = subparsers.add_parser(
+        "local-note", help="Create and index a personal Markdown note in Mode B storage"
+    )
+    lnote.add_argument("--kb-dir", default=None)
+    lnote.add_argument("--course-code", required=True)
+    lnote.add_argument("--title", required=True)
+    lnote.add_argument("--content", required=True)
+    lnote.add_argument("--unit-title", default=None)
+    lnote.add_argument("--topic-title", default=None)
+
+    lq = subparsers.add_parser(
+        "local-query", help="Query private local or bridged Mode C knowledge"
+    )
+    lq.add_argument("--kb-dir", default=None)
+    lq.add_argument("--course-code", default=None)
+    lq.add_argument("--query", required=True)
+    lq.add_argument("--source", choices=["local", "shared", "both"], default="local")
+    lq.add_argument("--top-k", type=int, default=6)
+    lq.add_argument("--shared-url", default=None)
+    lq.add_argument("--shared-token", default=None)
+
+    lsrv = subparsers.add_parser(
+        "local-serve", help="Run Mode B local HTTP + Streamable HTTP MCP runtime"
+    )
+    lsrv.add_argument("--kb-dir", default=None)
+    lsrv.add_argument("--host", default="127.0.0.1")
+    lsrv.add_argument("--port", type=int, default=8765)
+    lsrv.add_argument("--shared-url", default=None)
+    lsrv.add_argument("--shared-token", default=None)
+
+    lstdio = subparsers.add_parser(
+        "local-mcp-stdio", help="Run Mode B local MCP server over stdio transport"
+    )
+    lstdio.add_argument("--kb-dir", default=None)
+    lstdio.add_argument("--shared-url", default=None)
+    lstdio.add_argument("--shared-token", default=None)
+
     return parser
 
 
@@ -295,6 +433,18 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_check_package(args)
     if args.command == "publish-package":
         return _cmd_publish_package(args)
+    if args.command == "local-init":
+        return _cmd_local_init(args)
+    if args.command == "local-ingest":
+        return _cmd_local_ingest(args)
+    if args.command == "local-note":
+        return _cmd_local_note(args)
+    if args.command == "local-query":
+        return _cmd_local_query(args)
+    if args.command == "local-serve":
+        return _cmd_local_serve(args)
+    if args.command == "local-mcp-stdio":
+        return _cmd_local_mcp_stdio(args)
     return 1
 
 
