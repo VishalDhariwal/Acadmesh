@@ -9,6 +9,9 @@ from app.api.deps import CurrentUser, get_current_user, require_roles
 from app.core.database import get_db
 from app.models.academic import University
 from app.schemas.academic import (
+    AcademicBranchCreate,
+    AcademicBranchRead,
+    AcademicBranchUpdate,
     AcademicProgramCreate,
     AcademicProgramRead,
     AcademicProgramUpdate,
@@ -89,6 +92,44 @@ async def delete_program(
 ) -> APIMessage:
     await academic_service.delete_program(db, program_id)
     return APIMessage(message="Academic program deleted")
+
+
+@router.get("/branches", response_model=list[AcademicBranchRead])
+async def list_branches(
+    program_id: UUID | None = Query(default=None),
+    current_user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[AcademicBranchRead]:
+    return await academic_service.list_branches(db, current_user.university_id, program_id)
+
+
+@router.post("/branches", response_model=AcademicBranchRead, status_code=status.HTTP_201_CREATED)
+async def create_branch(
+    payload: AcademicBranchCreate,
+    current_user: CurrentUser = Depends(require_roles("super_admin", "admin")),
+    db: AsyncSession = Depends(get_db),
+) -> AcademicBranchRead:
+    return await academic_service.create_branch(db, current_user.university_id, payload)
+
+
+@router.patch("/branches/{branch_id}", response_model=AcademicBranchRead)
+async def update_branch(
+    branch_id: UUID,
+    payload: AcademicBranchUpdate,
+    _: CurrentUser = Depends(require_roles("super_admin", "admin")),
+    db: AsyncSession = Depends(get_db),
+) -> AcademicBranchRead:
+    return await academic_service.update_branch(db, branch_id, payload)
+
+
+@router.delete("/branches/{branch_id}", response_model=APIMessage)
+async def delete_branch(
+    branch_id: UUID,
+    _: CurrentUser = Depends(require_roles("super_admin", "admin")),
+    db: AsyncSession = Depends(get_db),
+) -> APIMessage:
+    await academic_service.delete_branch(db, branch_id)
+    return APIMessage(message="Academic branch deleted")
 
 
 @router.get("/academic-years", response_model=list[AcademicYearRead])

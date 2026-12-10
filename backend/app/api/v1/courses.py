@@ -30,6 +30,7 @@ router = APIRouter(tags=["Courses & Units"])
 async def list_courses(
     university_id: UUID | None = Query(default=None),
     program_id: UUID | None = Query(default=None),
+    branch_id: UUID | None = Query(default=None),
     academic_year_id: UUID | None = Query(default=None),
     semester_id: UUID | None = Query(default=None),
     semester_number: int | None = Query(default=None, ge=1, le=16),
@@ -44,6 +45,7 @@ async def list_courses(
         user=current_user,
         university_id=university_id,
         program_id=program_id,
+        branch_id=branch_id,
         academic_year_id=academic_year_id,
         semester_id=semester_id,
         semester_number=semester_number,

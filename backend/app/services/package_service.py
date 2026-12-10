@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import numpy as np
 from fastapi import HTTPException, status
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import CurrentUser
 from app.core.config import get_chunking_config, get_settings
 from app.models.academic import (
+    AcademicBranch,
     AcademicProgram,
     AcademicYear,
     Course,
@@ -39,7 +41,7 @@ from app.models.documents import (
     DocumentVersion,
     EmbeddingModel,
 )
-from app.models.users import CourseContributor
+from app.models.users import CourseContributor, User
 from app.schemas.packages import (
     CoursePackageManifest,
     LocalDocumentInput,
@@ -53,8 +55,12 @@ from app.schemas.packages import (
     PackageMode,
     PackageSelfCheckHit,
     PackageSelfCheckResponse,
+    PackageSubtopicEntry,
+    PackageTopicEntry,
+    PackageUnitEntry,
     PackageValidationIssue,
     PackageValidationResponse,
+    VectorEncoding,
 )
 from app.services.audit_service import record_audit_log
 from app.services.ingestion.chunker import build_semantic_chunks, compute_chunk_hash
@@ -239,6 +245,55 @@ def _load_package_archive(source: bytes | Path) -> _LoadedPackageArchive:
             )
             break
 
+    # Decode compact float16 vectors file when present (low-egress distribution format)
+    if manifest.vectors_file:
+        vec_filename = manifest.vectors_file
+        if vec_filename not in file_blobs:
+            issues.append(
+                PackageValidationIssue(
+                    code="VECTORS_FILE_MISSING",
+                    severity="error",
+                    message=f"Vectors file '{vec_filename}' is missing from package archive.",
+                )
+            )
+        else:
+            vec_raw = file_blobs[vec_filename]
+            expected_vec_sha = manifest.checksums.get(vec_filename)
+            actual_vec_sha = hashlib.sha256(vec_raw).hexdigest()
+            if expected_vec_sha and actual_vec_sha != expected_vec_sha:
+                issues.append(
+                    PackageValidationIssue(
+                        code="VECTORS_CHECKSUM_MISMATCH",
+                        severity="error",
+                        message=f"Checksum mismatch for '{vec_filename}'.",
+                        details={"expected": expected_vec_sha, "actual": actual_vec_sha},
+                    )
+                )
+            else:
+                dim = int(manifest.embedding_provenance.dimension)
+                dtype = (
+                    np.float16
+                    if manifest.embedding_provenance.vector_encoding == "float16"
+                    else np.float32
+                )
+                arr = np.frombuffer(vec_raw, dtype=dtype)
+                expected_elems = len(chunks) * dim
+                if arr.size != expected_elems:
+                    issues.append(
+                        PackageValidationIssue(
+                            code="VECTORS_LENGTH_MISMATCH",
+                            severity="error",
+                            message=(
+                                f"Vectors file element count {arr.size} != "
+                                f"expected {expected_elems}."
+                            ),
+                        )
+                    )
+                elif chunks:
+                    mat = arr.reshape((len(chunks), dim)).astype(np.float32)
+                    for idx, ch in enumerate(chunks):
+                        ch.vector = mat[idx].tolist()
+
     return _LoadedPackageArchive(
         manifest=manifest,
         chunks=chunks,
@@ -362,6 +417,79 @@ def _validate_archive_vectors_and_integrity(
     return issues
 
 
+def _serialize_and_write_package(
+    *,
+    classification: PackageAcademicClassification,
+    provenance: PackageEmbeddingProvenance,
+    hierarchy: PackageHierarchy,
+    doc_entries: list[PackageDocumentEntry],
+    asset_entries: list[PackageAssetEntry],
+    chunk_records: list[PackageChunkRecord],
+    archive_blobs: dict[str, bytes],
+    output_path: Path,
+    package_mode: PackageMode = "processed",
+    created_by_email: str | None = None,
+    created_by_name: str | None = None,
+    unpacked: bool = False,
+) -> CoursePackageManifest:
+    """Serialize chunks/vectors/assets cleanly and write ZIP or unpacked StudyOS package."""
+    vectors_file: str | None = None
+    serialized_chunks = chunk_records
+    blobs_to_write = dict(archive_blobs)
+
+    if provenance.vector_encoding == "float16":
+        vectors_file = "vectors.f16"
+        mat = np.asarray([c.vector for c in chunk_records], dtype=np.float16)
+        blobs_to_write[vectors_file] = mat.tobytes()
+        serialized_chunks = [c.model_copy(update={"vector": []}) for c in chunk_records]
+
+    chunk_lines = [record.model_dump_json() for record in serialized_chunks]
+    chunks_bytes = ("\n".join(chunk_lines) + "\n").encode("utf-8")
+    checksums: dict[str, str] = {"chunks.jsonl": hashlib.sha256(chunks_bytes).hexdigest()}
+    for rel_path, blob in blobs_to_write.items():
+        checksums[rel_path] = hashlib.sha256(blob).hexdigest()
+
+    manifest_stub = {
+        "schema_version": "studyos.course_package.v1",
+        "package_id": str(uuid.uuid4()),
+        "package_mode": package_mode,
+        "created_at": datetime.now(UTC).isoformat(),
+        "created_by_email": created_by_email,
+        "created_by_name": created_by_name,
+        "academic_classification": classification.model_dump(mode="json"),
+        "embedding_provenance": provenance.model_dump(mode="json"),
+        "hierarchy": hierarchy.model_dump(mode="json"),
+        "documents": [d.model_dump(mode="json") for d in doc_entries],
+        "assets": [a.model_dump(mode="json") for a in asset_entries],
+        "chunks_file": "chunks.jsonl",
+        "vectors_file": vectors_file,
+        "total_chunks": len(serialized_chunks),
+        "checksums": checksums,
+    }
+    manifest_stub["package_checksum"] = compute_manifest_package_checksum(manifest_stub)
+    manifest = CoursePackageManifest.model_validate(manifest_stub)
+    manifest_bytes = json.dumps(manifest_stub, indent=2, ensure_ascii=False).encode("utf-8")
+
+    output_path = Path(output_path)
+    if unpacked:
+        output_path.mkdir(parents=True, exist_ok=True)
+        (output_path / "manifest.json").write_bytes(manifest_bytes)
+        (output_path / "chunks.jsonl").write_bytes(chunks_bytes)
+        for rel_path, blob in blobs_to_write.items():
+            dest = output_path / rel_path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(blob)
+    else:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("manifest.json", manifest_bytes)
+            zf.writestr("chunks.jsonl", chunks_bytes)
+            for rel_path, blob in blobs_to_write.items():
+                zf.writestr(rel_path, blob)
+
+    return manifest
+
+
 def build_course_package(
     *,
     classification: PackageAcademicClassification,
@@ -369,6 +497,7 @@ def build_course_package(
     output_path: Path,
     hierarchy: PackageHierarchy | None = None,
     package_mode: PackageMode = "processed",
+    vector_encoding: VectorEncoding = "float32",
     created_by_email: str | None = None,
     created_by_name: str | None = None,
     embedder: EmbeddingProvider | None = None,
@@ -553,18 +682,13 @@ def build_course_package(
     vectors = active_embedder.embed_documents(ordered_texts)
     vector_by_hash = dict(zip(ordered_hashes, vectors, strict=True))
 
-    chunk_lines: list[str] = []
-    for item in pending_chunks:
-        record = PackageChunkRecord(
+    chunk_records: list[PackageChunkRecord] = [
+        PackageChunkRecord(
             **item,
             vector=[float(v) for v in vector_by_hash[item["chunk_hash"]]],
         )
-        chunk_lines.append(record.model_dump_json())
-
-    chunks_bytes = ("\n".join(chunk_lines) + "\n").encode("utf-8")
-    checksums: dict[str, str] = {"chunks.jsonl": hashlib.sha256(chunks_bytes).hexdigest()}
-    for rel_path, blob in archive_blobs.items():
-        checksums[rel_path] = hashlib.sha256(blob).hexdigest()
+        for item in pending_chunks
+    ]
 
     provenance = PackageEmbeddingProvenance(
         provider=active_embedder.provider_name,
@@ -573,48 +697,25 @@ def build_course_package(
         dimension=int(active_embedder.dimension),
         distance_metric="cosine",
         normalize_embeddings=bool(getattr(active_embedder, "normalize", True)),
+        vector_encoding=vector_encoding,
         pipeline_version=settings.pipeline_version,
         chunking_config=get_chunking_config(),
     )
 
-    manifest_stub = {
-        "schema_version": "studyos.course_package.v1",
-        "package_id": str(uuid.uuid4()),
-        "package_mode": package_mode,
-        "created_at": datetime.now(UTC).isoformat(),
-        "created_by_email": created_by_email,
-        "created_by_name": created_by_name,
-        "academic_classification": classification.model_dump(mode="json"),
-        "embedding_provenance": provenance.model_dump(mode="json"),
-        "hierarchy": resolved_hierarchy.model_dump(mode="json"),
-        "documents": [d.model_dump(mode="json") for d in doc_entries],
-        "assets": [a.model_dump(mode="json") for a in asset_entries],
-        "chunks_file": "chunks.jsonl",
-        "total_chunks": len(pending_chunks),
-        "checksums": checksums,
-    }
-    manifest_stub["package_checksum"] = compute_manifest_package_checksum(manifest_stub)
-    manifest = CoursePackageManifest.model_validate(manifest_stub)
-    manifest_bytes = json.dumps(manifest_stub, indent=2, ensure_ascii=False).encode("utf-8")
-
-    output_path = Path(output_path)
-    if unpacked:
-        output_path.mkdir(parents=True, exist_ok=True)
-        (output_path / "manifest.json").write_bytes(manifest_bytes)
-        (output_path / "chunks.jsonl").write_bytes(chunks_bytes)
-        for rel_path, blob in archive_blobs.items():
-            dest = output_path / rel_path
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(blob)
-    else:
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr("manifest.json", manifest_bytes)
-            zf.writestr("chunks.jsonl", chunks_bytes)
-            for rel_path, blob in archive_blobs.items():
-                zf.writestr(rel_path, blob)
-
-    return manifest
+    return _serialize_and_write_package(
+        classification=classification,
+        provenance=provenance,
+        hierarchy=resolved_hierarchy,
+        doc_entries=doc_entries,
+        asset_entries=asset_entries,
+        chunk_records=chunk_records,
+        archive_blobs=archive_blobs,
+        output_path=output_path,
+        package_mode=package_mode,
+        created_by_email=created_by_email,
+        created_by_name=created_by_name,
+        unpacked=unpacked,
+    )
 
 
 def inspect_and_self_check_package(
@@ -722,6 +823,7 @@ class _ResolvedPackageTarget:
     active_model: EmbeddingModel
     target_course: Course | None
     program: AcademicProgram | None
+    branch: AcademicBranch | None
     academic_year: AcademicYear | None
     semester: Semester | None
     auto_publish_eligible: bool
@@ -855,6 +957,7 @@ async def _evaluate_package_against_db(
 
     target_course: Course | None = None
     program: AcademicProgram | None = None
+    branch: AcademicBranch | None = None
     academic_year: AcademicYear | None = None
     semester: Semester | None = None
 
@@ -882,6 +985,8 @@ async def _evaluate_package_against_db(
                 )
             if target_course.program_id:
                 program = await db.get(AcademicProgram, target_course.program_id)
+            if target_course.branch_id:
+                branch = await db.get(AcademicBranch, target_course.branch_id)
             if target_course.semester_id:
                 semester = await db.get(Semester, target_course.semester_id)
                 if semester:
@@ -893,6 +998,13 @@ async def _evaluate_package_against_db(
                 func.lower(AcademicProgram.code) == cls.program_code.strip().lower(),
             )
         )
+        if program is not None and cls.branch_code:
+            branch = await db.scalar(
+                select(AcademicBranch).where(
+                    AcademicBranch.program_id == program.id,
+                    func.lower(AcademicBranch.code) == cls.branch_code.strip().lower(),
+                )
+            )
         academic_year = await db.scalar(
             select(AcademicYear).where(
                 AcademicYear.university_id == user.university_id,
@@ -908,13 +1020,16 @@ async def _evaluate_package_against_db(
                 )
             )
         if semester is not None:
-            target_course = await db.scalar(
-                select(Course).where(
-                    Course.university_id == user.university_id,
-                    func.lower(Course.code) == cls.course_code.strip().lower(),
-                    Course.semester_id == semester.id,
-                )
+            course_stmt = select(Course).where(
+                Course.university_id == user.university_id,
+                func.lower(Course.code) == cls.course_code.strip().lower(),
+                Course.semester_id == semester.id,
             )
+            if branch is not None:
+                course_stmt = course_stmt.where(
+                    (Course.branch_id == branch.id) | (Course.branch_id.is_(None))
+                )
+            target_course = await db.scalar(course_stmt)
 
     auto_publish_eligible = False
     will_create_course = False
@@ -1003,6 +1118,7 @@ async def _evaluate_package_against_db(
         active_model=active_model,
         target_course=target_course,
         program=program,
+        branch=branch,
         academic_year=academic_year,
         semester=semester,
         auto_publish_eligible=auto_publish_eligible,
@@ -1102,6 +1218,16 @@ async def import_course_package_bytes(
             db.add(academic_year)
             await db.flush()
 
+        branch = resolved.branch
+        if branch is None and cls.branch_code:
+            branch = AcademicBranch(
+                program_id=program.id,
+                code=cls.branch_code.strip().upper(),
+                name=(cls.branch_name or cls.branch_code).strip(),
+            )
+            db.add(branch)
+            await db.flush()
+
         semester = resolved.semester
         if semester is None:
             semester = Semester(
@@ -1116,6 +1242,7 @@ async def import_course_package_bytes(
         course = Course(
             university_id=user.university_id,
             program_id=program.id,
+            branch_id=branch.id if branch else None,
             semester_id=semester.id,
             code=cls.course_code.strip().upper(),
             title=cls.course_title.strip(),
@@ -1501,4 +1628,315 @@ async def import_course_package_bytes(
         embeddings_recomputed=0,
         embeddings_imported=len(chunks_to_add),
         warnings=val.warnings,
+    )
+
+
+async def export_db_course_package(
+    db: AsyncSession,
+    *,
+    course_id: UUID,
+    output_path: Path,
+    package_mode: PackageMode = "processed",
+    vector_encoding: VectorEncoding = "float16",
+    version_label: str | None = None,
+    changelog: str | None = None,
+    unpacked: bool = False,
+) -> CoursePackageManifest:
+    """Export an approved PostgreSQL course + precomputed vectors to a portable package."""
+    course = await db.get(Course, course_id)
+    if course is None:
+        raise ValueError(f"Course not found: {course_id}")
+
+    university = await db.get(University, course.university_id)
+    program = await db.get(AcademicProgram, course.program_id) if course.program_id else None
+    branch = await db.get(AcademicBranch, course.branch_id) if course.branch_id else None
+    semester = await db.get(Semester, course.semester_id) if course.semester_id else None
+    academic_year = (
+        await db.get(AcademicYear, semester.academic_year_id) if semester is not None else None
+    )
+    active_ver = (
+        await db.get(CourseVersion, course.active_version_id) if course.active_version_id else None
+    )
+    creator = await db.get(User, course.created_by) if course.created_by else None
+
+    units = list(
+        await db.scalars(
+            select(CourseUnit)
+            .where(CourseUnit.course_id == course.id)
+            .order_by(CourseUnit.sequence_order.asc(), CourseUnit.created_at.asc())
+        )
+    )
+    topics = list(
+        await db.scalars(
+            select(Topic)
+            .where(Topic.course_id == course.id)
+            .order_by(Topic.sequence_order.asc(), Topic.created_at.asc())
+        )
+    )
+    unit_id_to_key = {
+        u.id: f"u-{u.unit_number or idx}-{_slugify(u.title, 'unit')[:20]}"
+        for idx, u in enumerate(units, 1)
+    }
+    topic_id_to_key = {
+        t.id: f"t-{idx}-{_slugify(t.title, 'topic')[:20]}"
+        for idx, t in enumerate(topics, 1)
+    }
+
+    topic_ids = [t.id for t in topics]
+    subtopics_by_topic: dict[UUID, list[Subtopic]] = {}
+    prereqs_by_topic: dict[UUID, list[str]] = {}
+    if topic_ids:
+        sub_rows = list(
+            await db.scalars(
+                select(Subtopic)
+                .where(Subtopic.topic_id.in_(topic_ids))
+                .order_by(Subtopic.sequence_order.asc())
+            )
+        )
+        for st in sub_rows:
+            subtopics_by_topic.setdefault(st.topic_id, []).append(st)
+        prereq_rows = list(
+            await db.scalars(
+                select(TopicPrerequisite).where(TopicPrerequisite.topic_id.in_(topic_ids))
+            )
+        )
+        for pr in prereq_rows:
+            pkey = topic_id_to_key.get(pr.prerequisite_topic_id)
+            if pkey:
+                prereqs_by_topic.setdefault(pr.topic_id, []).append(pkey)
+
+    subtopic_id_to_title = {
+        st.id: st.title for sts in subtopics_by_topic.values() for st in sts
+    }
+
+    hierarchy = PackageHierarchy(
+        units=[
+            PackageUnitEntry(
+                unit_key=unit_id_to_key[u.id],
+                unit_number=u.unit_number,
+                title=u.title,
+                description=u.description,
+                sequence_order=max(1, int(u.sequence_order or 1)),
+            )
+            for u in units
+        ],
+        topics=[
+            PackageTopicEntry(
+                topic_key=topic_id_to_key[t.id],
+                unit_key=unit_id_to_key.get(t.unit_id) if t.unit_id else None,
+                title=t.title,
+                slug=t.slug,
+                description=t.description,
+                summary_text=t.summary_text,
+                difficulty_level=t.difficulty_level,
+                estimated_minutes=t.estimated_minutes,
+                sequence_order=max(1, int(t.sequence_order or 1)),
+                prerequisite_topic_keys=prereqs_by_topic.get(t.id, []),
+                subtopics=[
+                    PackageSubtopicEntry(
+                        title=st.title,
+                        description=st.description,
+                        sequence_order=max(1, int(st.sequence_order or 1)),
+                    )
+                    for st in subtopics_by_topic.get(t.id, [])
+                ],
+            )
+            for t in topics
+        ],
+    )
+
+    docs = list(
+        await db.scalars(
+            select(Document)
+            .where(
+                Document.course_id == course.id,
+                Document.visibility == "shared_course",
+                Document.verification_status == "approved",
+                Document.is_deleted.is_(False),
+            )
+            .order_by(Document.created_at.asc())
+        )
+    )
+    if not docs:
+        raise ValueError(f"Course '{course.code}' has zero approved shared documents to export")
+
+    storage = get_storage_backend()
+    archive_blobs: dict[str, bytes] = {}
+    doc_entries: list[PackageDocumentEntry] = []
+    asset_entries: list[PackageAssetEntry] = []
+    chunk_records: list[PackageChunkRecord] = []
+    model_id_seen: UUID | None = None
+
+    for idx, d in enumerate(docs, start=1):
+        chunks = list(
+            await db.scalars(
+                select(DocumentChunk)
+                .where(DocumentChunk.document_id == d.id, DocumentChunk.is_active.is_(True))
+                .order_by(DocumentChunk.sequence_number.asc())
+            )
+        )
+        if not chunks:
+            continue
+        doc_key = f"doc-{idx:03d}-{_slugify(d.title or d.original_filename, 'doc')[:24]}"
+        include_orig = False
+        orig_archive_path: str | None = None
+        if package_mode == "full" and d.storage_backend not in ("package_processed",):
+            try:
+                orig_bytes = await storage.get_bytes(db, storage_key=d.storage_key)
+                orig_archive_path = f"originals/{doc_key}/{d.original_filename}"
+                archive_blobs[orig_archive_path] = orig_bytes
+                include_orig = True
+            except Exception:
+                include_orig = False
+
+        asset_id_to_key: dict[str, str] = {}
+        if d.current_version_id:
+            assets = list(
+                await db.scalars(
+                    select(DocumentAsset).where(
+                        DocumentAsset.document_id == d.id,
+                        DocumentAsset.document_version_id == d.current_version_id,
+                    )
+                )
+            )
+            for a_idx, a in enumerate(assets, start=1):
+                a_key = f"{doc_key}-asset-{a_idx:03d}"
+                asset_id_to_key[str(a.id)] = a_key
+                a_archive: str | None = None
+                if package_mode == "full":
+                    try:
+                        a_bytes = await storage.get_bytes(db, storage_key=a.storage_key)
+                        ext = "jpg" if "jpeg" in a.mime_type else "png"
+                        a_archive = f"assets/{doc_key}/{a.sha256_hash[:16]}.{ext}"
+                        archive_blobs[a_archive] = a_bytes
+                    except Exception:
+                        a_archive = None
+                asset_entries.append(
+                    PackageAssetEntry(
+                        asset_key=a_key,
+                        doc_key=doc_key,
+                        asset_type=a.asset_type,
+                        page_number=a.page_number,
+                        slide_number=a.slide_number,
+                        caption_text=a.caption_text,
+                        ocr_text=a.ocr_text,
+                        width=a.width,
+                        height=a.height,
+                        mime_type=a.mime_type,
+                        sha256_hash=a.sha256_hash,
+                        archive_path=a_archive,
+                    )
+                )
+
+        doc_entries.append(
+            PackageDocumentEntry(
+                doc_key=doc_key,
+                title=d.title,
+                original_filename=d.original_filename,
+                mime_type=d.mime_type,
+                file_extension=d.file_extension,
+                file_size_bytes=d.file_size_bytes,
+                sha256_hash=d.sha256_hash,
+                content_type=d.content_type,
+                instructor_name=d.instructor_name,
+                course_section=d.course_section or course.section,
+                attribution_author=d.attribution_author,
+                attribution_source=d.attribution_source,
+                license_type=d.license_type,
+                unit_key=unit_id_to_key.get(d.unit_id) if d.unit_id else None,
+                topic_key=topic_id_to_key.get(d.topic_id) if d.topic_id else None,
+                include_original=include_orig,
+                original_archive_path=orig_archive_path,
+                chunk_count=len(chunks),
+            )
+        )
+
+        for ch in chunks:
+            model_id_seen = model_id_seen or ch.embedding_model_id
+            meta = dict(ch.source_metadata or {})
+            asset_ids = meta.get("asset_ids", [])
+            if isinstance(asset_ids, list):
+                meta["asset_keys"] = [
+                    asset_id_to_key[str(aid)] for aid in asset_ids if str(aid) in asset_id_to_key
+                ]
+            chunk_records.append(
+                PackageChunkRecord(
+                    chunk_key=f"{doc_key}-c-{ch.sequence_number:04d}",
+                    doc_key=doc_key,
+                    chunk_text=ch.chunk_text,
+                    chunk_hash=compute_chunk_hash(ch.chunk_text),
+                    token_count=max(1, int(ch.token_count)),
+                    vector=[float(v) for v in ch.embedding],
+                    unit_key=unit_id_to_key.get(ch.unit_id) if ch.unit_id else None,
+                    topic_key=topic_id_to_key.get(ch.topic_id) if ch.topic_id else None,
+                    subtopic_title=(
+                        subtopic_id_to_title.get(ch.subtopic_id) if ch.subtopic_id else None
+                    ),
+                    pedagogical_type=ch.pedagogical_type,
+                    page_number=ch.page_number,
+                    slide_number=ch.slide_number,
+                    lecture_number=ch.lecture_number,
+                    sequence_number=max(1, int(ch.sequence_number)),
+                    source_metadata=meta,
+                )
+            )
+
+    if not doc_entries or not chunk_records:
+        raise ValueError(f"Course '{course.code}' has zero active chunks in approved documents")
+
+    em_row = (
+        await db.get(EmbeddingModel, model_id_seen)
+        if model_id_seen is not None
+        else await _get_server_active_embedding_model(db)
+    )
+    if em_row is None:
+        em_row = await _get_server_active_embedding_model(db)
+
+    provenance = PackageEmbeddingProvenance(
+        provider=em_row.provider,
+        model_name=em_row.model_name,
+        model_version=em_row.version,
+        dimension=int(em_row.dimension),
+        distance_metric=em_row.distance_metric,
+        normalize_embeddings=bool(em_row.normalize_embeddings),
+        vector_encoding=vector_encoding,
+        pipeline_version=em_row.pipeline_version,
+        chunking_config=dict(em_row.chunking_config_json or get_chunking_config()),
+    )
+
+    classification = PackageAcademicClassification(
+        university_slug=university.slug if university else "studyos-university",
+        university_name=university.name if university else "StudyOS University",
+        program_code=program.code if program else "GEN",
+        program_name=program.name if program else "General Program",
+        degree_type=program.degree_type if program else None,
+        duration_years=program.duration_years if program else 4,
+        branch_code=branch.code if branch else None,
+        branch_name=branch.name if branch else None,
+        academic_year_label=academic_year.label if academic_year else "2026-27",
+        semester_number=int(semester.number) if semester else 1,
+        semester_label=semester.label if semester else "Semester 1",
+        course_id=course.id,
+        course_code=course.code,
+        course_title=course.title,
+        course_description=course.description,
+        academic_session=course.academic_session,
+        course_section=course.section,
+        course_version_label=version_label or (active_ver.label if active_ver else "v1.0"),
+        changelog=changelog or (active_ver.changelog if active_ver else None),
+    )
+
+    return _serialize_and_write_package(
+        classification=classification,
+        provenance=provenance,
+        hierarchy=hierarchy,
+        doc_entries=doc_entries,
+        asset_entries=asset_entries,
+        chunk_records=chunk_records,
+        archive_blobs=archive_blobs,
+        output_path=output_path,
+        package_mode=package_mode,
+        created_by_email=creator.email if creator else None,
+        created_by_name=creator.full_name if creator else None,
+        unpacked=unpacked,
     )

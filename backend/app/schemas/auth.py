@@ -15,6 +15,7 @@ class RegisterRequest(BaseModel):
     full_name: str = Field(min_length=2, max_length=255)
     student_roll_no: str | None = Field(default=None, max_length=64)
     program_id: UUID | None = None
+    branch_id: UUID | None = None
     admission_batch_year: int | None = Field(default=None, ge=1990, le=2100)
     current_academic_year_id: UUID | None = None
     current_year_of_study: int | None = Field(default=None, ge=1, le=10)
@@ -41,6 +42,7 @@ class UserRead(BaseModel):
     full_name: str
     student_roll_no: str | None
     program_id: UUID | None = None
+    branch_id: UUID | None = None
     admission_batch_year: int | None = None
     current_academic_year_id: UUID | None = None
     current_year_of_study: int | None = None
@@ -57,6 +59,7 @@ class StudentProfileUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=255)
     student_roll_no: str | None = Field(default=None, max_length=64)
     program_id: UUID | None = None
+    branch_id: UUID | None = None
     admission_batch_year: int | None = Field(default=None, ge=1990, le=2100)
     current_academic_year_id: UUID | None = None
     current_year_of_study: int | None = Field(default=None, ge=1, le=10)
@@ -71,6 +74,8 @@ class StudentProfileRead(BaseModel):
     university_slug: str
     program_name: str | None = None
     program_code: str | None = None
+    branch_name: str | None = None
+    branch_code: str | None = None
     academic_year_label: str | None = None
     computed_year_of_study: int | None = None
     computed_semester_number: int | None = None
@@ -93,6 +98,14 @@ class AcademicOptionProgram(BaseModel):
     duration_years: int | None
 
 
+class AcademicOptionBranch(BaseModel):
+    id: UUID
+    program_id: UUID
+    code: str
+    name: str
+    description: str | None = None
+
+
 class AcademicOptionYear(BaseModel):
     id: UUID
     label: str
@@ -110,6 +123,7 @@ class AcademicOptionSemester(BaseModel):
 class AcademicOptionsRead(BaseModel):
     university: AcademicOptionUniversity
     programs: list[AcademicOptionProgram]
+    branches: list[AcademicOptionBranch] = []
     academic_years: list[AcademicOptionYear]
     semesters: list[AcademicOptionSemester]
 

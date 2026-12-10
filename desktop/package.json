@@ -1,0 +1,13 @@
+{
+  "name": "studyos-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "StudyOS Desktop-First Academic Knowledge Application (Tauri v2)",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.1.0"
+  }
+}

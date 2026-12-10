@@ -66,6 +66,7 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
                     course_enrollments,
                     courses,
                     semesters,
+                    academic_branches,
                     academic_years,
                     academic_programs,
                     oauth_authorization_codes,

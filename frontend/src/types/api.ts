@@ -640,8 +640,13 @@ export interface LocalHealth {
   documents_count: number;
   notes_count: number;
   chunks_count: number;
+  installed_packages_count?: number;
+  selected_courses_count?: number;
+  vector_backend?: string;
+  fts5_enabled?: boolean;
   embedding_model: string;
   embedding_dimension: number;
+  embedding_model_status?: "ready" | "not_downloaded" | "downloading" | "failed";
   shared_bridge_configured: boolean;
 }
 
@@ -698,4 +703,199 @@ export interface LocalQueryResponse {
   sources_searched: Array<"shared" | "local">;
   total_returned: number;
   results: RetrievalResultItem[];
+}
+
+export interface LocalStudentProfile {
+  student_name?: string | null;
+  student_email?: string | null;
+  university_slug: string | null;
+  university_name: string | null;
+  program_code: string | null;
+  program_name: string | null;
+  degree_type: string | null;
+  branch_code: string | null;
+  branch_name: string | null;
+  admission_batch_year: number | null;
+  academic_year_label: string | null;
+  current_semester_number: number | null;
+  onboarding_completed: boolean;
+  updated_at: string | null;
+}
+
+export interface SelectedMCPCourse {
+  course_id: string;
+  course_code: string;
+  course_title: string;
+  knowledge_source: "shared" | "local";
+  selected_at: string;
+}
+
+export interface InstalledSharedPackage {
+  course_id: string;
+  package_id: string;
+  course_code: string;
+  course_title: string;
+  university_slug: string | null;
+  university_name: string | null;
+  program_code: string | null;
+  program_name: string | null;
+  branch_code: string | null;
+  branch_name: string | null;
+  academic_year_label: string | null;
+  semester_number: number | null;
+  semester_label: string | null;
+  academic_session: string | null;
+  version_label: string;
+  package_mode: "processed" | "full";
+  vector_encoding: "float32" | "float16";
+  embedding_model: string;
+  embedding_dimension: number;
+  package_checksum: string;
+  archive_path: string | null;
+  archive_size_bytes: number;
+  documents_count: number;
+  chunks_count: number;
+  units_count: number;
+  topics_count: number;
+  selected_for_mcp: boolean;
+  has_rollback_backup?: boolean;
+  backup_version_label?: string | null;
+  installed_at: string;
+}
+
+export interface PackageDownloadStatus {
+  course_id: string;
+  course_code: string;
+  course_title: string;
+  status: "queued" | "downloading" | "verifying" | "installing" | "downloaded" | "failed";
+  bytes_downloaded: number;
+  total_bytes: number;
+  progress_pct: number;
+  resumed_from_bytes: number;
+  error_message: string | null;
+  updated_at: string;
+}
+
+export interface LocalCatalogCourseStatus {
+  course_id: string;
+  course_code: string;
+  course_title: string;
+  description: string | null;
+  university_slug: string;
+  university_name: string;
+  program_code: string;
+  program_name: string;
+  branch_code: string | null;
+  branch_name: string | null;
+  academic_year_label: string;
+  semester_number: number;
+  semester_label: string | null;
+  academic_session: string | null;
+  latest_version_label: string;
+  changelog?: string | null;
+  package_mode: "processed" | "full";
+  vector_encoding: "float32" | "float16";
+  archive_size_bytes: number;
+  documents_count: number;
+  chunks_count: number;
+  package_url: string;
+  package_status: "available" | "downloaded" | "update_available" | "downloading";
+  installed_version_label: string | null;
+  selected_for_mcp: boolean;
+  personal_documents_count: number;
+  personal_notes_count: number;
+}
+
+export interface StudyOSCatalogTree {
+  schema_version: string;
+  catalog_id: string;
+  catalog_version: number;
+  generated_at: string;
+  universities: Array<{
+    slug: string;
+    name: string;
+    programs: Array<{
+      code: string;
+      name: string;
+      degree_type: string | null;
+      duration_years: number | null;
+      branches: Array<{ code: string; name: string; description: string | null }>;
+      academic_years: Array<{
+        label: string;
+        progression_order: number;
+        semesters: Array<{ number: number; label: string }>;
+      }>;
+    }>;
+  }>;
+}
+
+export interface AddToMCPResponse {
+  course_id: string;
+  course_code: string;
+  course_title: string;
+  already_installed: boolean;
+  resumed_from_bytes: number;
+  bytes_downloaded: number;
+  installed_package: InstalledSharedPackage;
+  selected_courses: SelectedMCPCourse[];
+}
+
+export interface DownloadAllSelectedResponse {
+  total_requested: number;
+  succeeded_count: number;
+  failed_count: number;
+  items: AddToMCPResponse[];
+  errors: Record<string, string>;
+  selected_courses: SelectedMCPCourse[];
+}
+
+export interface ContributorExportResult {
+  package_id: string;
+  course_code: string;
+  version_label: string;
+  output_path: string;
+  archive_size_bytes: number;
+  self_check: {
+    valid: boolean;
+    documents_count: number;
+    chunks_count: number;
+    avg_tokens_per_chunk: number;
+    embedding_dimension: number;
+    embedding_model: string;
+    norms_valid: boolean;
+    hashes_valid: boolean;
+    hits: Array<{
+      rank: number;
+      document_title: string;
+      snippet: string;
+      combined_score: number;
+    }>;
+  };
+}
+
+export interface PackageUpdateInfo {
+  course_id: string;
+  course_code: string;
+  course_title: string;
+  installed_version_label: string;
+  latest_version_label: string;
+  installed_checksum: string;
+  latest_checksum: string;
+  archive_size_bytes: number;
+  changelog: string | null;
+  has_rollback_backup: boolean;
+  backup_version_label: string | null;
+}
+
+export interface PackageUpdatesCheckResponse {
+  checked_at: string;
+  updates_available_count: number;
+  updates: PackageUpdateInfo[];
+}
+
+export interface PackageUpgradeResponse {
+  upgraded_count: number;
+  failed_count: number;
+  items: AddToMCPResponse[];
+  errors: Record<string, string>;
 }

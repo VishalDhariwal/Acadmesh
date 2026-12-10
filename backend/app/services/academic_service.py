@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import CurrentUser
 from app.core.config import get_settings
 from app.models.academic import (
+    AcademicBranch,
     AcademicProgram,
     AcademicYear,
     Course,
@@ -27,6 +28,9 @@ from app.models.academic import (
 from app.models.documents import Document, DocumentChunk, DocumentProcessingJob, EmbeddingModel
 from app.models.users import CourseContributor, CourseEnrollment, User, UserRole
 from app.schemas.academic import (
+    AcademicBranchCreate,
+    AcademicBranchRead,
+    AcademicBranchUpdate,
     AcademicProgramCreate,
     AcademicProgramRead,
     AcademicProgramUpdate,
@@ -162,6 +166,74 @@ async def delete_program(db: AsyncSession, program_id: UUID) -> None:
     if program is None:
         raise _not_found("Academic program")
     await db.delete(program)
+    await db.commit()
+
+
+async def list_branches(
+    db: AsyncSession, university_id: UUID, program_id: UUID | None = None
+) -> list[AcademicBranchRead]:
+    stmt = (
+        select(AcademicBranch)
+        .join(AcademicProgram, AcademicBranch.program_id == AcademicProgram.id)
+        .where(AcademicProgram.university_id == university_id)
+        .order_by(AcademicBranch.name.asc())
+    )
+    if program_id is not None:
+        stmt = stmt.where(AcademicBranch.program_id == program_id)
+    rows = await db.scalars(stmt)
+    return [AcademicBranchRead.model_validate(r, from_attributes=True) for r in rows]
+
+
+async def create_branch(
+    db: AsyncSession, university_id: UUID, payload: AcademicBranchCreate
+) -> AcademicBranchRead:
+    prog = await db.get(AcademicProgram, payload.program_id)
+    if prog is None or prog.university_id != university_id:
+        raise _not_found("Academic program")
+    branch = AcademicBranch(
+        program_id=prog.id,
+        name=payload.name.strip(),
+        code=payload.code.strip().upper(),
+        description=payload.description.strip() if payload.description else None,
+    )
+    db.add(branch)
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise _conflict(
+            f"Branch code '{branch.code}' already exists in program '{prog.code}'"
+        ) from exc
+    await db.refresh(branch)
+    return AcademicBranchRead.model_validate(branch, from_attributes=True)
+
+
+async def update_branch(
+    db: AsyncSession, branch_id: UUID, payload: AcademicBranchUpdate
+) -> AcademicBranchRead:
+    branch = await db.get(AcademicBranch, branch_id)
+    if branch is None:
+        raise _not_found("Academic branch")
+    if payload.name is not None:
+        branch.name = payload.name.strip()
+    if payload.code is not None:
+        branch.code = payload.code.strip().upper()
+    if payload.description is not None:
+        branch.description = payload.description.strip() or None
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise _conflict("Branch code conflicts with existing branch in program") from exc
+    await db.refresh(branch)
+    return AcademicBranchRead.model_validate(branch, from_attributes=True)
+
+
+async def delete_branch(db: AsyncSession, branch_id: UUID) -> None:
+    branch = await db.get(AcademicBranch, branch_id)
+    if branch is None:
+        raise _not_found("Academic branch")
+    await db.delete(branch)
     await db.commit()
 
 
@@ -354,6 +426,7 @@ async def list_courses(
     user: CurrentUser,
     university_id: UUID | None = None,
     program_id: UUID | None = None,
+    branch_id: UUID | None = None,
     academic_year_id: UUID | None = None,
     semester_id: UUID | None = None,
     semester_number: int | None = None,
@@ -394,7 +467,14 @@ async def list_courses(
     db_user = await db.get(User, user.id)
     has_explicit_filter = any(
         val is not None
-        for val in (program_id, academic_year_id, semester_id, semester_number, academic_session)
+        for val in (
+            program_id,
+            branch_id,
+            academic_year_id,
+            semester_id,
+            semester_number,
+            academic_session,
+        )
     )
     has_profile = db_user is not None and any(
         val is not None
@@ -415,6 +495,8 @@ async def list_courses(
     # Apply explicit filters
     if program_id is not None:
         stmt = stmt.where(Course.program_id == program_id)
+    if branch_id is not None:
+        stmt = stmt.where((Course.branch_id == branch_id) | (Course.branch_id.is_(None)))
     if academic_year_id is not None:
         stmt = stmt.where(Semester.academic_year_id == academic_year_id)
     if semester_id is not None:
@@ -428,6 +510,10 @@ async def list_courses(
     if db_user is not None and effective_scope in {"my_semester", "my_academic_year"}:
         if program_id is None and db_user.program_id is not None:
             stmt = stmt.where(Course.program_id == db_user.program_id)
+        if branch_id is None and db_user.branch_id is not None:
+            stmt = stmt.where(
+                (Course.branch_id == db_user.branch_id) | (Course.branch_id.is_(None))
+            )
         if academic_year_id is None and db_user.current_academic_year_id is not None:
             stmt = stmt.where(Semester.academic_year_id == db_user.current_academic_year_id)
 
@@ -504,6 +590,14 @@ async def list_courses(
             select(AcademicProgram).where(AcademicProgram.university_id == user.university_id)
         )
     }
+    branches_map = {
+        b.id: b
+        for b in await db.scalars(
+            select(AcademicBranch)
+            .join(AcademicProgram, AcademicBranch.program_id == AcademicProgram.id)
+            .where(AcademicProgram.university_id == user.university_id)
+        )
+    }
     semesters_rows = list(
         await db.scalars(
             select(Semester)
@@ -524,8 +618,15 @@ async def list_courses(
             id=c.id,
             university_id=c.university_id,
             program_id=c.program_id,
+            branch_id=c.branch_id,
             semester_id=c.semester_id,
             program_name=programs_map.get(c.program_id) if c.program_id else None,
+            branch_name=branches_map[c.branch_id].name
+            if c.branch_id and c.branch_id in branches_map
+            else None,
+            branch_code=branches_map[c.branch_id].code
+            if c.branch_id and c.branch_id in branches_map
+            else None,
             semester_label=semesters_map[c.semester_id].label
             if c.semester_id and c.semester_id in semesters_map
             else None,
@@ -569,10 +670,25 @@ async def create_course(
     payload: CourseCreate,
     ip_address: str | None = None,
 ) -> CourseRead:
+    prog: AcademicProgram | None = None
+    branch: AcademicBranch | None = None
+    sem: Semester | None = None
     if payload.program_id is not None:
         prog = await db.get(AcademicProgram, payload.program_id)
         if prog is None or prog.university_id != user.university_id:
             raise _not_found("Academic program")
+    if payload.branch_id is not None:
+        branch = await db.get(AcademicBranch, payload.branch_id)
+        if branch is None:
+            raise _not_found("Academic branch")
+        if payload.program_id is not None and branch.program_id != payload.program_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail={
+                    "code": "BRANCH_PROGRAM_MISMATCH",
+                    "message": "Selected branch does not belong to the specified program",
+                },
+            )
     if payload.semester_id is not None:
         sem = await db.get(Semester, payload.semester_id)
         if sem is None:
@@ -592,6 +708,7 @@ async def create_course(
     course = Course(
         university_id=user.university_id,
         program_id=payload.program_id,
+        branch_id=payload.branch_id,
         semester_id=payload.semester_id,
         code=payload.code.strip().upper(),
         title=payload.title.strip(),
@@ -638,7 +755,14 @@ async def create_course(
         id=course.id,
         university_id=course.university_id,
         program_id=course.program_id,
+        branch_id=course.branch_id,
         semester_id=course.semester_id,
+        program_name=prog.name if prog else None,
+        branch_name=branch.name if branch else None,
+        branch_code=branch.code if branch else None,
+        semester_label=sem.label if sem else None,
+        semester_number=sem.number if sem else None,
+        academic_year_id=sem.academic_year_id if sem else None,
         code=course.code,
         title=course.title,
         slug=course.slug,
@@ -696,6 +820,7 @@ async def get_course_detail(
 
     uni = await db.get(University, course.university_id)
     program = await db.get(AcademicProgram, course.program_id) if course.program_id else None
+    branch = await db.get(AcademicBranch, course.branch_id) if course.branch_id else None
     semester = await db.get(Semester, course.semester_id) if course.semester_id else None
     acad_year = await db.get(AcademicYear, semester.academic_year_id) if semester else None
     active_model = await db.scalar(select(EmbeddingModel).where(EmbeddingModel.is_active.is_(True)))
@@ -747,8 +872,11 @@ async def get_course_detail(
         university_id=course.university_id,
         university_name=uni.name if uni else None,
         program_id=course.program_id,
+        branch_id=course.branch_id,
         semester_id=course.semester_id,
         program_name=program.name if program else None,
+        branch_name=branch.name if branch else None,
+        branch_code=branch.code if branch else None,
         semester_label=semester.label if semester else None,
         semester_number=semester.number if semester else None,
         academic_year_id=semester.academic_year_id if semester else None,
@@ -832,6 +960,7 @@ async def request_or_create_course(
     course = Course(
         university_id=user.university_id,
         program_id=prog.id,
+        branch_id=payload.branch_id,
         semester_id=sem.id,
         code=norm_code,
         title=norm_title,
@@ -880,12 +1009,16 @@ async def request_or_create_course(
     )
     await db.commit()
     await db.refresh(course)
+    branch = await db.get(AcademicBranch, course.branch_id) if course.branch_id else None
     return CourseRead(
         id=course.id,
         university_id=course.university_id,
         program_id=course.program_id,
+        branch_id=course.branch_id,
         semester_id=course.semester_id,
         program_name=prog.name,
+        branch_name=branch.name if branch else None,
+        branch_code=branch.code if branch else None,
         semester_label=sem.label,
         semester_number=sem.number,
         academic_year_id=sem.academic_year_id,
@@ -919,6 +1052,7 @@ async def list_course_requests(db: AsyncSession, *, university_id: UUID) -> list
     out: list[CourseRead] = []
     for c in rows:
         prog = await db.get(AcademicProgram, c.program_id) if c.program_id else None
+        br = await db.get(AcademicBranch, c.branch_id) if c.branch_id else None
         sem = await db.get(Semester, c.semester_id) if c.semester_id else None
         yr = await db.get(AcademicYear, sem.academic_year_id) if sem else None
         out.append(
@@ -926,8 +1060,11 @@ async def list_course_requests(db: AsyncSession, *, university_id: UUID) -> list
                 id=c.id,
                 university_id=c.university_id,
                 program_id=c.program_id,
+                branch_id=c.branch_id,
                 semester_id=c.semester_id,
                 program_name=prog.name if prog else None,
+                branch_name=br.name if br else None,
+                branch_code=br.code if br else None,
                 semester_label=sem.label if sem else None,
                 semester_number=sem.number if sem else None,
                 academic_year_id=sem.academic_year_id if sem else None,
@@ -1029,6 +1166,8 @@ async def update_course(
         course.description = payload.description
     if payload.program_id is not None:
         course.program_id = payload.program_id
+    if "branch_id" in payload.model_fields_set:
+        course.branch_id = payload.branch_id
     if payload.semester_id is not None:
         course.semester_id = payload.semester_id
     if payload.academic_session is not None:
@@ -1054,11 +1193,15 @@ async def update_course(
         await db.rollback()
         raise _conflict("Course code conflicts with another course in the same semester") from exc
     await db.refresh(course)
+    br = await db.get(AcademicBranch, course.branch_id) if course.branch_id else None
     return CourseRead(
         id=course.id,
         university_id=course.university_id,
         program_id=course.program_id,
+        branch_id=course.branch_id,
         semester_id=course.semester_id,
+        branch_name=br.name if br else None,
+        branch_code=br.code if br else None,
         code=course.code,
         title=course.title,
         slug=course.slug,

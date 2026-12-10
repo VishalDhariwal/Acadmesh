@@ -8,6 +8,7 @@ import logging
 import sys
 from pathlib import Path
 from typing import cast
+from uuid import UUID
 
 import httpx
 import uvicorn
@@ -22,13 +23,20 @@ from app.schemas.local_kb import LocalNoteCreate
 from app.schemas.packages import (
     LocalDocumentInput,
     PackageAcademicClassification,
+    PackageCourseOffering,
     PackageHierarchy,
     PackageMode,
+    VectorEncoding,
 )
 from app.schemas.retrieval import KnowledgeSource
 from app.services.auth_service import create_or_promote_admin, ensure_default_university
+from app.services.catalog_service import publish_static_catalog
 from app.services.local_knowledge_service import LocalKnowledgeStore
-from app.services.package_service import build_course_package, inspect_and_self_check_package
+from app.services.package_service import (
+    build_course_package,
+    export_db_course_package,
+    inspect_and_self_check_package,
+)
 from app.services.source_router import execute_local_runtime_retrieval
 
 
@@ -136,11 +144,18 @@ def _cmd_export_package(args: argparse.Namespace) -> int:
         raw_docs = json.loads(Path(args.docs_json).read_text(encoding="utf-8"))
         docs.extend(LocalDocumentInput.model_validate(item) for item in raw_docs)
 
+    offerings: list[PackageCourseOffering] = []
+    if args.offerings_json:
+        raw_offs = json.loads(Path(args.offerings_json).read_text(encoding="utf-8"))
+        offerings = [PackageCourseOffering.model_validate(item) for item in raw_offs]
+
     classification = PackageAcademicClassification(
         university_slug=args.university_slug,
         university_name=args.university_name,
         program_code=args.program_code,
         program_name=args.program_name,
+        branch_code=args.branch_code,
+        branch_name=args.branch_name,
         academic_year_label=args.academic_year,
         semester_number=args.semester,
         semester_label=f"Semester {args.semester}",
@@ -149,6 +164,7 @@ def _cmd_export_package(args: argparse.Namespace) -> int:
         academic_session=args.academic_session,
         course_section=args.course_section,
         course_version_label=args.version_label,
+        additional_offerings=offerings,
     )
 
     output_path = Path(args.output)
@@ -158,6 +174,7 @@ def _cmd_export_package(args: argparse.Namespace) -> int:
         output_path=output_path,
         hierarchy=hierarchy,
         package_mode=cast(PackageMode, args.package_mode),
+        vector_encoding=cast(VectorEncoding, args.vector_encoding),
         created_by_email=args.contributor_email,
         created_by_name=args.contributor_name,
         unpacked=bool(args.unpacked),
@@ -191,6 +208,57 @@ def _cmd_check_package(args: argparse.Namespace) -> int:
     )
     print(json.dumps(result.model_dump(mode="json"), indent=2))
     return 0 if result.valid else 1
+
+
+def _cmd_export_db_package(args: argparse.Namespace) -> int:
+    async def _run() -> dict[str, object]:
+        async with AsyncSessionLocal() as db:
+            manifest = await export_db_course_package(
+                db,
+                course_id=UUID(args.course_id),
+                output_path=Path(args.output),
+                package_mode=cast(PackageMode, args.package_mode),
+                vector_encoding=cast(VectorEncoding, args.vector_encoding),
+                version_label=args.version_label,
+                changelog=args.changelog,
+                unpacked=bool(args.unpacked),
+            )
+            return {
+                "package_id": manifest.package_id,
+                "course_code": manifest.academic_classification.course_code,
+                "version_label": manifest.academic_classification.course_version_label,
+                "vector_encoding": manifest.embedding_provenance.vector_encoding,
+                "total_chunks": manifest.total_chunks,
+                "output": str(args.output),
+            }
+
+    print(json.dumps(asyncio.run(_run()), indent=2))
+    return 0
+
+
+def _cmd_publish_static_catalog(args: argparse.Namespace) -> int:
+    inputs: list[Path] = [Path(p) for p in (args.package or [])]
+    if args.packages_dir:
+        src_dir = Path(args.packages_dir).expanduser().resolve()
+        inputs.extend(sorted(src_dir.glob("*.zip")))
+    catalog = publish_static_catalog(
+        package_paths=inputs,
+        output_dir=Path(args.output_dir),
+        base_url=args.base_url,
+        catalog_id=args.catalog_id,
+        catalog_version=args.catalog_version,
+    )
+    print(
+        json.dumps(
+            {
+                "catalog_id": catalog.catalog_id,
+                "courses_count": len(catalog.courses),
+                "output": str(Path(args.output_dir) / "catalog.json"),
+            },
+            indent=2,
+        )
+    )
+    return 0
 
 
 def _cmd_publish_package(args: argparse.Namespace) -> int:
@@ -286,6 +354,7 @@ def _cmd_local_serve(args: argparse.Namespace) -> int:
         kb_dir=args.kb_dir,
         shared_url=args.shared_url,
         shared_token=args.shared_token,
+        catalog_url=args.catalog_url,
     )
     uvicorn.run(local_app, host=args.host, port=args.port, log_level="info")
     return 0
@@ -322,6 +391,8 @@ def build_parser() -> argparse.ArgumentParser:
     exp.add_argument("--university-name", default="Bennett University")
     exp.add_argument("--program-code", required=True)
     exp.add_argument("--program-name", required=True)
+    exp.add_argument("--branch-code", default=None)
+    exp.add_argument("--branch-name", default=None)
     exp.add_argument("--academic-year", required=True)
     exp.add_argument("--semester", type=int, required=True)
     exp.add_argument("--course-code", required=True)
@@ -330,6 +401,8 @@ def build_parser() -> argparse.ArgumentParser:
     exp.add_argument("--course-section", default=None)
     exp.add_argument("--version-label", default="v1.0")
     exp.add_argument("--package-mode", choices=["processed", "full"], default="processed")
+    exp.add_argument("--vector-encoding", choices=["float32", "float16"], default="float16")
+    exp.add_argument("--offerings-json", default=None)
     exp.add_argument("--hierarchy-json", default=None)
     exp.add_argument("--docs-json", default=None)
     exp.add_argument("--doc", action="append", default=[])
@@ -339,6 +412,29 @@ def build_parser() -> argparse.ArgumentParser:
     exp.add_argument("--output", required=True)
     exp.add_argument("--self-check-query", default=None)
     exp.add_argument("--top-k", type=int, default=5)
+
+    edb = subparsers.add_parser(
+        "export-db-package",
+        help="Export approved DB course to a portable package without re-embedding",
+    )
+    edb.add_argument("--course-id", required=True)
+    edb.add_argument("--package-mode", choices=["processed", "full"], default="processed")
+    edb.add_argument("--vector-encoding", choices=["float32", "float16"], default="float16")
+    edb.add_argument("--version-label", default=None)
+    edb.add_argument("--changelog", default=None)
+    edb.add_argument("--unpacked", action="store_true")
+    edb.add_argument("--output", required=True)
+
+    pcat = subparsers.add_parser(
+        "publish-static-catalog",
+        help="Build static catalog.json + versioned *.studyos.zip bundles for Releases / CDN",
+    )
+    pcat.add_argument("--packages-dir", default=None)
+    pcat.add_argument("--package", action="append", default=[])
+    pcat.add_argument("--output-dir", required=True)
+    pcat.add_argument("--base-url", default=None)
+    pcat.add_argument("--catalog-id", default="studyos-public")
+    pcat.add_argument("--catalog-version", type=int, default=1)
 
     chk = subparsers.add_parser(
         "check-package",
@@ -404,6 +500,7 @@ def build_parser() -> argparse.ArgumentParser:
     lsrv.add_argument("--kb-dir", default=None)
     lsrv.add_argument("--host", default="127.0.0.1")
     lsrv.add_argument("--port", type=int, default=8765)
+    lsrv.add_argument("--catalog-url", default=None)
     lsrv.add_argument("--shared-url", default=None)
     lsrv.add_argument("--shared-token", default=None)
 
@@ -429,6 +526,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "export-package":
         return _cmd_export_package(args)
+    if args.command == "export-db-package":
+        return _cmd_export_db_package(args)
+    if args.command == "publish-static-catalog":
+        return _cmd_publish_static_catalog(args)
     if args.command == "check-package":
         return _cmd_check_package(args)
     if args.command == "publish-package":
@@ -446,6 +547,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "local-mcp-stdio":
         return _cmd_local_mcp_stdio(args)
     return 1
+
+
+def main_mcp_stdio(argv: list[str] | None = None) -> int:
+    """Direct entrypoint for `studyos-mcp` stdio MCP server."""
+    extra = list(argv) if argv is not None else sys.argv[1:]
+    return main(["local-mcp-stdio", *extra])
 
 
 if __name__ == "__main__":

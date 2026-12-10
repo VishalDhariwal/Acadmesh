@@ -27,6 +27,12 @@ storage/
 *.log
 .DS_Store
 
+# Desktop / Tauri / Sidecar Build Artifacts
+desktop/src-tauri/target/
+desktop/src-tauri/binaries/
+desktop/sidecar/build/
+desktop/sidecar/dist/
+
 # Local Planning Docs
 IMPLEMENTATION_PLAN.md
 docs/architecture/*

@@ -55,6 +55,11 @@ class User(Base):
         ForeignKey("academic_programs.id", ondelete="SET NULL"),
         nullable=True,
     )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("academic_branches.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     admission_batch_year: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     current_academic_year_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

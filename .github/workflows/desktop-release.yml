@@ -1,0 +1,90 @@
+name: Release StudyOS Desktop
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            args: --target aarch64-apple-darwin
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+            args: --target x86_64-apple-darwin
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: --target x86_64-pc-windows-msvc
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Python desktop sidecar dependencies (CPU-only, no PyTorch)
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller fastapi uvicorn pydantic pydantic-settings python-multipart httpx httpx2 mcp numpy onnxruntime tokenizers pymupdf python-docx python-pptx rapidocr-onnxruntime pillow charset-normalizer
+
+      - name: Audit sidecar imports (verify no PyTorch/CUDA/Postgres)
+        run: python desktop/sidecar/studyos_sidecar.py audit-imports
+
+      - name: Build CPU PyInstaller sidecar
+        run: python desktop/sidecar/build_sidecar.py --target ${{ matrix.target }}
+
+      - name: Build frontend desktop bundle
+        working-directory: frontend
+        env:
+          VITE_STUDYOS_RUNTIME: desktop
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install Tauri CLI
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build Tauri bundles and upload to GitHub Releases
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          projectPath: desktop
+          tagName: v__VERSION__
+          releaseName: "StudyOS Desktop v__VERSION__"
+          releaseBody: "Download StudyOS Desktop for macOS (.dmg) or Windows (.msi / .exe)."
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}

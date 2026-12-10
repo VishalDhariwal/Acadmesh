@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { api, localApi } from "@/api/client";
 import { AuthProvider } from "@/app/auth-context";
 import { KnowledgeSourceProvider } from "@/app/knowledge-source-context";
+import { RuntimeProvider } from "@/app/runtime-context";
 import { AppShell } from "@/components/layout/AppShell";
 import { AppRoutes } from "@/App";
 import { CourseHierarchyEditor } from "@/components/academic/CourseHierarchyEditor";
@@ -11,6 +12,8 @@ import { CourseProgressPanel } from "@/components/academic/CourseProgressPanel";
 import { CourseContributorsPage } from "@/pages/CourseContributorsPage";
 import { CourseDetailPage } from "@/pages/CourseDetailPage";
 import { CoursesPage } from "@/pages/CoursesPage";
+import { DesktopCatalogPage } from "@/pages/desktop/DesktopCatalogPage";
+import { DesktopMCPPage } from "@/pages/desktop/DesktopMCPPage";
 import { IngestionStatusPage } from "@/pages/IngestionStatusPage";
 import { MCPConfigPage } from "@/pages/MCPConfigPage";
 import { ProfilePage } from "@/pages/ProfilePage";
@@ -673,5 +676,212 @@ describe("StudyOS Frontend Phase 1", () => {
     });
     expect(screen.getByText(/Mode B: Private Local Knowledge MCP/i)).toBeInTheDocument();
     expect(screen.getByText(/Mode C: Combined Local \+ Shared MCP Bridge/i)).toBeInTheDocument();
+  });
+
+  it("renders Desktop zero-login Onboarding Wizard when desktop runtime is active", async () => {
+    window.__STUDYOS_DESKTOP__ = {
+      isDesktop: true,
+      sidecarUrl: "http://127.0.0.1:8765",
+      mcpHttpUrl: "http://127.0.0.1:8765/mcp",
+    };
+    vi.spyOn(localApi, "probeHealth").mockResolvedValue({
+      status: "ok",
+      mode: "mode_b_local",
+      kb_dir: "/tmp/kb",
+      courses_count: 0,
+      documents_count: 0,
+      notes_count: 0,
+      chunks_count: 0,
+      embedding_model: "BAAI/bge-small-en-v1.5",
+      embedding_dimension: 384,
+      shared_bridge_configured: false,
+    });
+    vi.spyOn(localApi, "getProfile").mockResolvedValue({
+      university_slug: null,
+      university_name: null,
+      program_code: null,
+      program_name: null,
+      degree_type: null,
+      branch_code: null,
+      branch_name: null,
+      admission_batch_year: null,
+      academic_year_label: null,
+      current_semester_number: null,
+      onboarding_completed: false,
+      updated_at: null,
+    });
+    vi.spyOn(localApi, "getCatalogTree").mockResolvedValue({
+      schema_version: "studyos.catalog.v1",
+      catalog_id: "example",
+      catalog_version: 1,
+      generated_at: "2026-01-01T00:00:00Z",
+      universities: [
+        {
+          slug: "example-university",
+          name: "Example University",
+          programs: [
+            {
+              code: "BTECH",
+              name: "B.Tech",
+              degree_type: "B.Tech",
+              duration_years: 4,
+              branches: [{ code: "CSE", name: "Computer Science", description: null }],
+              academic_years: [
+                {
+                  label: "2026-27",
+                  progression_order: 1,
+                  semesters: [{ number: 3, label: "Semester 3" }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    try {
+      render(
+        <MemoryRouter initialEntries={["/"]}>
+          <RuntimeProvider>
+            <AuthProvider>
+              <AppRoutes />
+            </AuthProvider>
+          </RuntimeProvider>
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText(/Welcome to StudyOS Desktop/i)).toBeInTheDocument();
+      });
+      expect(screen.getByText(/no server login required/i)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Continue to My Subjects/i })).toBeInTheDocument();
+    } finally {
+      delete window.__STUDYOS_DESKTOP__;
+    }
+  });
+
+  it("renders Desktop Catalog with Add to MCP and Local MCP Connect with provenance inspector", async () => {
+    window.__STUDYOS_DESKTOP__ = {
+      isDesktop: true,
+      sidecarUrl: "http://127.0.0.1:8765",
+      mcpHttpUrl: "http://127.0.0.1:8765/mcp",
+    };
+    vi.spyOn(localApi, "probeHealth").mockResolvedValue({
+      status: "ok",
+      mode: "mode_b_local",
+      kb_dir: "/tmp/kb",
+      courses_count: 1,
+      documents_count: 1,
+      notes_count: 1,
+      chunks_count: 4,
+      embedding_model: "BAAI/bge-small-en-v1.5",
+      embedding_dimension: 384,
+      shared_bridge_configured: false,
+    });
+    vi.spyOn(localApi, "getProfile").mockResolvedValue({
+      university_slug: "example-university",
+      university_name: "Example University",
+      program_code: "BTECH",
+      program_name: "B.Tech",
+      degree_type: "B.Tech",
+      branch_code: "CSE",
+      branch_name: "Computer Science",
+      admission_batch_year: 2025,
+      academic_year_label: "2026-27",
+      current_semester_number: 3,
+      onboarding_completed: true,
+      updated_at: "2026-01-01T00:00:00Z",
+    });
+    vi.spyOn(localApi, "getCatalog").mockResolvedValue([
+      {
+        course_id: "c-dsa",
+        course_code: "CS201",
+        course_title: "Data Structures and Algorithms",
+        description: null,
+        university_slug: "example-university",
+        university_name: "Example University",
+        program_code: "BTECH",
+        program_name: "B.Tech",
+        branch_code: "CSE",
+        branch_name: "CSE",
+        academic_year_label: "2026-27",
+        semester_number: 3,
+        semester_label: "Semester 3",
+        academic_session: null,
+        latest_version_label: "v1.0",
+        package_mode: "processed",
+        vector_encoding: "float16",
+        archive_size_bytes: 2048,
+        documents_count: 2,
+        chunks_count: 10,
+        package_url: "packages/cs201/v1.studyos.zip",
+        package_status: "available",
+        installed_version_label: null,
+        selected_for_mcp: false,
+        personal_documents_count: 0,
+        personal_notes_count: 0,
+      },
+    ]);
+    vi.spyOn(localApi, "getSyncStatus").mockResolvedValue([]);
+    vi.spyOn(localApi, "checkUpdates").mockResolvedValue({
+      checked_at: "2026-01-01T00:00:00Z",
+      updates_available_count: 1,
+      updates: [
+        {
+          course_id: "c-dsa",
+          course_code: "CS201",
+          course_title: "Data Structures and Algorithms",
+          installed_version_label: "v1.0",
+          latest_version_label: "v2.0",
+          installed_checksum: "a".repeat(64),
+          latest_checksum: "b".repeat(64),
+          archive_size_bytes: 2048,
+          changelog: "Added Graph Traversals",
+          has_rollback_backup: false,
+          backup_version_label: null,
+        },
+      ],
+    });
+    vi.spyOn(localApi, "listSelectedMcpCourses").mockResolvedValue([
+      {
+        course_id: "c-dsa",
+        course_code: "CS201",
+        course_title: "Data Structures and Algorithms",
+        knowledge_source: "shared",
+        selected_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+
+    try {
+      render(
+        <MemoryRouter>
+          <RuntimeProvider>
+            <DesktopCatalogPage />
+          </RuntimeProvider>
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText(/CS201 — Data Structures and Algorithms/i)).toBeInTheDocument();
+      });
+      expect(screen.getByRole("button", { name: /Add to MCP/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Download All Selected/i })).toBeInTheDocument();
+
+      render(
+        <MemoryRouter>
+          <RuntimeProvider>
+            <DesktopMCPPage />
+          </RuntimeProvider>
+        </MemoryRouter>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText(/Local MCP Connect & Inspector/i)).toBeInTheDocument();
+      });
+      expect(screen.getByText(/Claude Desktop \/ Cursor/i)).toBeInTheDocument();
+      expect(screen.getByText(/Cloud browser apps/i)).toBeInTheDocument();
+    } finally {
+      delete window.__STUDYOS_DESKTOP__;
+    }
   });
 });

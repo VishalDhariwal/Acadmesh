@@ -16,9 +16,16 @@ from app.core.security import (
     hash_token,
     verify_password,
 )
-from app.models.academic import AcademicProgram, AcademicYear, Semester, University
+from app.models.academic import (
+    AcademicBranch,
+    AcademicProgram,
+    AcademicYear,
+    Semester,
+    University,
+)
 from app.models.users import CourseEnrollment, RefreshToken, User, UserRole
 from app.schemas.auth import (
+    AcademicOptionBranch,
     AcademicOptionProgram,
     AcademicOptionSemester,
     AcademicOptionsRead,
@@ -73,6 +80,7 @@ def user_to_read(user: User) -> UserRead:
         full_name=user.full_name,
         student_roll_no=user.student_roll_no,
         program_id=user.program_id,
+        branch_id=user.branch_id,
         admission_batch_year=user.admission_batch_year,
         current_academic_year_id=user.current_academic_year_id,
         current_year_of_study=user.current_year_of_study,
@@ -123,8 +131,9 @@ async def _validate_academic_profile_refs(
     *,
     university_id: UUID,
     program_id: UUID | None,
+    branch_id: UUID | None = None,
     academic_year_id: UUID | None,
-) -> tuple[AcademicProgram | None, AcademicYear | None]:
+) -> tuple[AcademicProgram | None, AcademicYear | None, AcademicBranch | None]:
     program: AcademicProgram | None = None
     if program_id is not None:
         program = await db.get(AcademicProgram, program_id)
@@ -134,6 +143,25 @@ async def _validate_academic_profile_refs(
                 detail={
                     "code": "PROGRAM_NOT_FOUND",
                     "message": "Academic program not found in this university",
+                },
+            )
+    branch: AcademicBranch | None = None
+    if branch_id is not None:
+        branch = await db.get(AcademicBranch, branch_id)
+        if branch is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "code": "BRANCH_NOT_FOUND",
+                    "message": "Academic branch not found",
+                },
+            )
+        if program_id is not None and branch.program_id != program_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail={
+                    "code": "BRANCH_PROGRAM_MISMATCH",
+                    "message": "Selected branch does not belong to the specified program",
                 },
             )
     acad_year: AcademicYear | None = None
@@ -154,7 +182,7 @@ async def _validate_academic_profile_refs(
             .order_by(AcademicYear.created_at.desc())
             .limit(1)
         )
-    return program, acad_year
+    return program, acad_year, branch
 
 
 async def get_public_academic_options(db: AsyncSession) -> AcademicOptionsRead:
@@ -165,6 +193,14 @@ async def get_public_academic_options(db: AsyncSession) -> AcademicOptionsRead:
             select(AcademicProgram)
             .where(AcademicProgram.university_id == uni.id)
             .order_by(AcademicProgram.name.asc())
+        )
+    )
+    branches = list(
+        await db.scalars(
+            select(AcademicBranch)
+            .join(AcademicProgram, AcademicBranch.program_id == AcademicProgram.id)
+            .where(AcademicProgram.university_id == uni.id)
+            .order_by(AcademicBranch.name.asc())
         )
     )
     years = list(
@@ -199,6 +235,16 @@ async def get_public_academic_options(db: AsyncSession) -> AcademicOptionsRead:
             )
             for p in programs
         ],
+        branches=[
+            AcademicOptionBranch(
+                id=b.id,
+                program_id=b.program_id,
+                code=b.code,
+                name=b.name,
+                description=b.description,
+            )
+            for b in branches
+        ],
         academic_years=[
             AcademicOptionYear(id=y.id, label=y.label, is_current=y.is_current) for y in years
         ],
@@ -219,6 +265,7 @@ async def build_student_profile_read(db: AsyncSession, user: User) -> StudentPro
     uni = await db.get(University, user.university_id)
     assert uni is not None
     prog = await db.get(AcademicProgram, user.program_id) if user.program_id else None
+    branch = await db.get(AcademicBranch, user.branch_id) if user.branch_id else None
     acad_year = (
         await db.get(AcademicYear, user.current_academic_year_id)
         if user.current_academic_year_id
@@ -246,6 +293,8 @@ async def build_student_profile_read(db: AsyncSession, user: User) -> StudentPro
         university_slug=uni.slug,
         program_name=prog.name if prog else None,
         program_code=prog.code if prog else None,
+        branch_name=branch.name if branch else None,
+        branch_code=branch.code if branch else None,
         academic_year_label=acad_year.label if acad_year else None,
         computed_year_of_study=prog_res.computed_year_of_study,
         computed_semester_number=prog_res.computed_semester_number,
@@ -284,15 +333,19 @@ async def update_student_profile(
     next_prog_id = (
         payload.program_id if "program_id" in payload.model_fields_set else user.program_id
     )
+    next_branch_id = (
+        payload.branch_id if "branch_id" in payload.model_fields_set else user.branch_id
+    )
     next_year_id = (
         payload.current_academic_year_id
         if "current_academic_year_id" in payload.model_fields_set
         else user.current_academic_year_id
     )
-    prog, acad_year = await _validate_academic_profile_refs(
+    prog, acad_year, _ = await _validate_academic_profile_refs(
         db,
         university_id=user.university_id,
         program_id=next_prog_id,
+        branch_id=next_branch_id,
         academic_year_id=next_year_id,
     )
 
@@ -302,6 +355,8 @@ async def update_student_profile(
         user.student_roll_no = payload.student_roll_no.strip() if payload.student_roll_no else None
     if "program_id" in payload.model_fields_set:
         user.program_id = payload.program_id
+    if "branch_id" in payload.model_fields_set:
+        user.branch_id = payload.branch_id
     if "admission_batch_year" in payload.model_fields_set:
         user.admission_batch_year = payload.admission_batch_year
     if "current_academic_year_id" in payload.model_fields_set:
@@ -403,10 +458,11 @@ async def register_student(
             detail={"code": "EMAIL_ALREADY_REGISTERED", "message": "Email already registered"},
         )
 
-    prog, acad_year = await _validate_academic_profile_refs(
+    prog, acad_year, _ = await _validate_academic_profile_refs(
         db,
         university_id=uni.id,
         program_id=payload.program_id,
+        branch_id=payload.branch_id,
         academic_year_id=payload.current_academic_year_id,
     )
     prog_res = compute_student_progression(
@@ -425,6 +481,7 @@ async def register_student(
     user = User(
         university_id=uni.id,
         program_id=payload.program_id,
+        branch_id=payload.branch_id,
         admission_batch_year=payload.admission_batch_year,
         current_academic_year_id=effective_acad_year_id,
         current_year_of_study=prog_res.effective_year_of_study,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import (
@@ -39,7 +40,11 @@ def create_engine_and_sessionmaker(
     return engine, session_factory
 
 
-engine, AsyncSessionLocal = create_engine_and_sessionmaker()
+if os.environ.get("STUDYOS_SIDECAR") == "1":
+    engine = None  # type: ignore[assignment]
+    AsyncSessionLocal = None  # type: ignore[assignment]
+else:
+    engine, AsyncSessionLocal = create_engine_and_sessionmaker()
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

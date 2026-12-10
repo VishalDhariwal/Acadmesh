@@ -133,7 +133,9 @@ def _process_image_asset(
     )
 
 
-def extract_pdf(raw_bytes: bytes, *, ocr_provider: OCRProvider) -> ExtractedDocument:
+def extract_pdf(
+    raw_bytes: bytes, *, ocr_provider: OCRProvider, force_ocr: bool = False
+) -> ExtractedDocument:
     """Extract structured blocks, headings, tables, images, and selective OCR from PDF."""
     settings = get_settings()
     sections: list[ExtractedSection] = []
@@ -218,7 +220,7 @@ def extract_pdf(raw_bytes: bytes, *, ocr_provider: OCRProvider) -> ExtractedDocu
                 page_text_blocks.append((looks_like_heading, block_text))
 
             # Selective OCR for scanned/low-text PDF pages
-            if alnum_count < settings.ocr_min_text_chars and settings.ocr_enabled:
+            if alnum_count < settings.ocr_min_text_chars and (force_ocr or settings.ocr_enabled):
                 pix = page.get_pixmap(dpi=180)
                 ocr_text = clean_extracted_text(ocr_provider.extract_text(pix.tobytes("png")))
                 if ocr_text:
@@ -549,16 +551,26 @@ def extract_txt(raw_bytes: bytes) -> ExtractedDocument:
     return ExtractedDocument(sections=sections, assets=[], extractor_name="text")
 
 
-def extract_document(extension: str, raw_bytes: bytes) -> ExtractedDocument:
+def extract_document(
+    extension: str,
+    raw_bytes: bytes,
+    *,
+    ocr_provider: OCRProvider | None = None,
+    force_ocr: bool = False,
+) -> ExtractedDocument:
     """Dispatch content extraction for PDF, PPTX, DOCX, or TXT."""
     ext = extension.lower()
-    ocr_provider = get_ocr_provider()
+    active_ocr = ocr_provider if ocr_provider is not None else get_ocr_provider()
     if ext == "pdf":
-        return extract_pdf(raw_bytes, ocr_provider=ocr_provider)
+        return extract_pdf(
+            raw_bytes,
+            ocr_provider=active_ocr,
+            force_ocr=force_ocr or (ocr_provider is not None),
+        )
     if ext == "pptx":
-        return extract_pptx(raw_bytes, ocr_provider=ocr_provider)
+        return extract_pptx(raw_bytes, ocr_provider=active_ocr)
     if ext == "docx":
-        return extract_docx(raw_bytes, ocr_provider=ocr_provider)
+        return extract_docx(raw_bytes, ocr_provider=active_ocr)
     if ext == "txt":
         return extract_txt(raw_bytes)
     raise ValueError(f"Unsupported extension '{extension}'")

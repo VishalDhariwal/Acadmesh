@@ -63,7 +63,29 @@ class AcademicProgram(Base):
     )
 
     university: Mapped[University] = relationship(back_populates="programs")
+    branches: Mapped[list[AcademicBranch]] = relationship(
+        back_populates="program", cascade="all, delete-orphan"
+    )
     semesters: Mapped[list[Semester]] = relationship(back_populates="program")
+
+
+class AcademicBranch(Base):
+    __tablename__ = "academic_branches"
+    __table_args__ = (UniqueConstraint("program_id", "code", name="uq_branch_prog_code"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    program_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("academic_programs.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    program: Mapped[AcademicProgram] = relationship(back_populates="branches")
+    courses: Mapped[list[Course]] = relationship(back_populates="branch")
 
 
 class AcademicYear(Base):
@@ -138,6 +160,9 @@ class Course(Base):
     program_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("academic_programs.id", ondelete="SET NULL")
     )
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("academic_branches.id", ondelete="SET NULL"), nullable=True
+    )
     semester_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("semesters.id", ondelete="SET NULL")
     )
@@ -169,6 +194,7 @@ class Course(Base):
     )
 
     university: Mapped[University] = relationship(back_populates="courses")
+    branch: Mapped[AcademicBranch | None] = relationship(back_populates="courses")
     semester: Mapped[Semester | None] = relationship(back_populates="courses")
     versions: Mapped[list[CourseVersion]] = relationship(
         back_populates="course", cascade="all, delete-orphan"

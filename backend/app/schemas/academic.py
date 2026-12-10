@@ -50,6 +50,28 @@ class AcademicProgramRead(BaseModel):
     created_at: datetime
 
 
+class AcademicBranchCreate(BaseModel):
+    program_id: UUID
+    name: str = Field(min_length=2, max_length=255)
+    code: str = Field(min_length=1, max_length=64)
+    description: str | None = None
+
+
+class AcademicBranchUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=255)
+    code: str | None = Field(default=None, min_length=1, max_length=64)
+    description: str | None = None
+
+
+class AcademicBranchRead(BaseModel):
+    id: UUID
+    program_id: UUID
+    name: str
+    code: str
+    description: str | None
+    created_at: datetime
+
+
 class AcademicYearCreate(BaseModel):
     label: str = Field(min_length=2, max_length=64)
     start_date: date | None = None
@@ -206,6 +228,7 @@ class CourseCreate(BaseModel):
     title: str = Field(min_length=2, max_length=255)
     description: str | None = None
     program_id: UUID | None = None
+    branch_id: UUID | None = None
     semester_id: UUID | None = None
     academic_session: str | None = Field(default=None, max_length=64)
     section: str | None = Field(default=None, max_length=64)
@@ -218,6 +241,7 @@ class CourseUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=255)
     description: str | None = None
     program_id: UUID | None = None
+    branch_id: UUID | None = None
     semester_id: UUID | None = None
     academic_session: str | None = Field(default=None, max_length=64)
     section: str | None = Field(default=None, max_length=64)
@@ -229,8 +253,11 @@ class CourseRead(BaseModel):
     id: UUID
     university_id: UUID
     program_id: UUID | None
+    branch_id: UUID | None = None
     semester_id: UUID | None
     program_name: str | None = None
+    branch_name: str | None = None
+    branch_code: str | None = None
     semester_label: str | None = None
     semester_number: int | None = None
     academic_year_id: UUID | None = None
@@ -267,6 +294,7 @@ class CourseRequestCreate(BaseModel):
     title: str = Field(min_length=2, max_length=255)
     description: str | None = None
     program_id: UUID
+    branch_id: UUID | None = None
     semester_id: UUID
     academic_session: str | None = Field(default=None, max_length=64)
     section: str | None = Field(default=None, max_length=64)

@@ -9,6 +9,17 @@ from pydantic import BaseModel, Field
 from app.schemas.documents import DocumentContentType
 
 PackageMode = Literal["processed", "full"]
+VectorEncoding = Literal["float32", "float16"]
+
+
+class PackageCourseOffering(BaseModel):
+    program_code: str = Field(min_length=1, max_length=64)
+    program_name: str = Field(min_length=2, max_length=255)
+    branch_code: str | None = Field(default=None, max_length=64)
+    branch_name: str | None = Field(default=None, max_length=255)
+    academic_year_label: str = Field(min_length=2, max_length=64)
+    semester_number: int = Field(ge=1, le=16)
+    semester_label: str | None = Field(default=None, max_length=64)
 
 
 class PackageAcademicClassification(BaseModel):
@@ -18,9 +29,12 @@ class PackageAcademicClassification(BaseModel):
     program_name: str = Field(min_length=2, max_length=255)
     degree_type: str | None = Field(default=None, max_length=64)
     duration_years: int | None = Field(default=4, ge=1, le=10)
+    branch_code: str | None = Field(default=None, max_length=64)
+    branch_name: str | None = Field(default=None, max_length=255)
     academic_year_label: str = Field(min_length=2, max_length=64)
     semester_number: int = Field(ge=1, le=16)
     semester_label: str | None = Field(default=None, max_length=64)
+    course_id: UUID | None = None
     course_code: str = Field(min_length=1, max_length=64)
     course_title: str = Field(min_length=2, max_length=255)
     course_description: str | None = Field(default=None, max_length=4000)
@@ -28,6 +42,7 @@ class PackageAcademicClassification(BaseModel):
     course_section: str | None = Field(default=None, max_length=64)
     course_version_label: str = Field(default="v1.0", min_length=1, max_length=64)
     changelog: str | None = Field(default=None, max_length=2000)
+    additional_offerings: list[PackageCourseOffering] = Field(default_factory=list)
 
 
 class PackageEmbeddingProvenance(BaseModel):
@@ -37,6 +52,7 @@ class PackageEmbeddingProvenance(BaseModel):
     dimension: int = Field(ge=64, le=4096)
     distance_metric: str = Field(default="cosine", max_length=32)
     normalize_embeddings: bool = True
+    vector_encoding: VectorEncoding = "float32"
     pipeline_version: str = Field(default="1.0.0", max_length=32)
     chunking_config: dict[str, Any] = Field(default_factory=dict)
 
@@ -116,7 +132,7 @@ class PackageChunkRecord(BaseModel):
     chunk_text: str = Field(min_length=1)
     chunk_hash: str = Field(min_length=64, max_length=64)
     token_count: int = Field(ge=1)
-    vector: list[float]
+    vector: list[float] = Field(default_factory=list)
     unit_key: str | None = None
     topic_key: str | None = None
     subtopic_title: str | None = None
@@ -141,6 +157,7 @@ class CoursePackageManifest(BaseModel):
     documents: list[PackageDocumentEntry] = Field(min_length=1)
     assets: list[PackageAssetEntry] = Field(default_factory=list)
     chunks_file: str = "chunks.jsonl"
+    vectors_file: str | None = None
     total_chunks: int = Field(ge=1)
     checksums: dict[str, str] = Field(default_factory=dict)
     package_checksum: str = Field(min_length=64, max_length=64)
@@ -237,3 +254,82 @@ class PackageSelfCheckResponse(BaseModel):
     issues: list[PackageValidationIssue] = Field(default_factory=list)
     query: str | None = None
     hits: list[PackageSelfCheckHit] = Field(default_factory=list)
+
+
+class CatalogSemesterEntry(BaseModel):
+    number: int = Field(ge=1, le=16)
+    label: str
+
+
+class CatalogAcademicYearEntry(BaseModel):
+    label: str
+    progression_order: int = 1
+    semesters: list[CatalogSemesterEntry] = Field(default_factory=list)
+
+
+class CatalogBranchEntry(BaseModel):
+    code: str
+    name: str
+    description: str | None = None
+
+
+class CatalogProgramEntry(BaseModel):
+    code: str
+    name: str
+    degree_type: str | None = None
+    duration_years: int | None = None
+    branches: list[CatalogBranchEntry] = Field(default_factory=list)
+    academic_years: list[CatalogAcademicYearEntry] = Field(default_factory=list)
+
+
+class CatalogUniversityEntry(BaseModel):
+    slug: str
+    name: str
+    programs: list[CatalogProgramEntry] = Field(default_factory=list)
+
+
+class CatalogCourseEntry(BaseModel):
+    course_id: UUID
+    course_code: str
+    course_title: str
+    description: str | None = None
+    university_slug: str
+    university_name: str
+    program_code: str
+    program_name: str
+    degree_type: str | None = None
+    duration_years: int | None = None
+    branch_code: str | None = None
+    branch_name: str | None = None
+    academic_year_label: str
+    semester_number: int = Field(ge=1, le=16)
+    semester_label: str | None = None
+    academic_session: str | None = None
+    offerings: list[PackageCourseOffering] = Field(default_factory=list)
+    latest_version_label: str
+    version_number: int = 1
+    package_id: str
+    package_mode: PackageMode = "processed"
+    vector_encoding: VectorEncoding = "float32"
+    package_checksum: str
+    archive_sha256: str
+    archive_size_bytes: int = Field(ge=0)
+    package_url: str
+    documents_count: int = 0
+    chunks_count: int = 0
+    units_count: int = 0
+    topics_count: int = 0
+    embedding_model: str
+    embedding_dimension: int
+    changelog: str | None = None
+    contributors: list[str] = Field(default_factory=list)
+    updated_at: datetime
+
+
+class StudyOSCatalog(BaseModel):
+    schema_version: Literal["studyos.catalog.v1"] = "studyos.catalog.v1"
+    catalog_id: str
+    catalog_version: int = 1
+    generated_at: datetime
+    universities: list[CatalogUniversityEntry] = Field(default_factory=list)
+    courses: list[CatalogCourseEntry] = Field(default_factory=list)

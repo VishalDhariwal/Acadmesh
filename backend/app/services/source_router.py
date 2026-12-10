@@ -28,6 +28,7 @@ from app.schemas.retrieval import (
 from app.services.academic_service import _ensure_course_read_access
 from app.services.local_knowledge_service import LocalKnowledgeStore
 from app.services.retrieval.engine import retrieve_course_material
+from app.services.retrieval.fusion import merge_retrieval_chunks
 from app.services.retrieval.intent import classify_query_intent
 
 _local_gateway_transport_override: httpx.AsyncBaseTransport | None = None
@@ -55,43 +56,6 @@ def build_source_unavailable_exception(
             "suggested_action": suggested_action,
         },
     )
-
-
-def merge_retrieval_chunks(
-    *,
-    shared_chunks: list[RetrievedChunkRead],
-    local_chunks: list[RetrievedChunkRead],
-    top_k: int,
-    max_chars: int,
-) -> tuple[list[RetrievedChunkRead], bool]:
-    """Merge shared and local chunks fairly while strictly preserving source provenance."""
-    tagged: list[tuple[float, RetrievedChunkRead]] = []
-
-    for stream in (shared_chunks, local_chunks):
-        if not stream:
-            continue
-        max_score = max((float(item.scores.final_score) for item in stream), default=1.0) or 1.0
-        for rank_idx, item in enumerate(stream):
-            rel = float(item.scores.final_score) / max_score
-            # Gentle rank tie-breaker so the best shared & local items interleave fairly
-            fair_score = 0.65 * rel + 0.35 * (1.0 / (1.0 + 0.35 * rank_idx))
-            tagged.append((fair_score, item))
-
-    tagged.sort(key=lambda pair: pair[0], reverse=True)
-
-    selected: list[RetrievedChunkRead] = []
-    used_chars = 0
-    truncated = False
-    for _, item in tagged:
-        if len(selected) >= top_k:
-            break
-        if selected and used_chars + len(item.text) > max_chars:
-            truncated = True
-            break
-        selected.append(item)
-        used_chars += len(item.text)
-
-    return selected, truncated
 
 
 async def probe_and_query_local_gateway(
@@ -248,13 +212,15 @@ async def execute_remote_source_retrieval(
             course_code=course_code,
             transport=local_transport,
         )
-        intent_match = classify_query_intent(payload.query)
+        detected_intent, intent_conf = classify_query_intent(
+            payload.query, explicit_intent=payload.intent
+        )
         elapsed = round((time.perf_counter() - t0) * 1000, 2)
         return RetrievalQueryResponse(
             course_id=payload.course_id,
             query=payload.query,
-            detected_intent=payload.intent or intent_match.intent,
-            intent_confidence=1.0 if payload.intent else intent_match.confidence,
+            detected_intent=detected_intent,
+            intent_confidence=intent_conf,
             mode=payload.mode,
             source="local",
             sources_searched=["local"],
@@ -459,8 +425,9 @@ async def execute_local_runtime_retrieval(
     shared_url: str | None = None,
     shared_token: str | None = None,
     shared_transport: httpx2.AsyncBaseTransport | None = None,
+    use_selected_scope: bool = True,
 ) -> LocalQueryResponse:
-    """Execute explicit local/shared/both retrieval from a Mode B local StudyOS runtime."""
+    """Execute explicit local/shared/both retrieval across SQLite packages and remote bridges."""
     if source == "local":
         return store.query(
             query=query,
@@ -468,21 +435,53 @@ async def execute_local_runtime_retrieval(
             course_code=course_code,
             content_types=content_types,
             top_k=top_k,
+            max_chars=max_chars,
+            intent=intent,
+            source_scope="local",
+            use_selected_scope=use_selected_scope,
         )
 
-    if not shared_url or not shared_token:
+    has_local_packages = store.has_installed_packages()
+    has_shared_bridge = bool(shared_url and shared_token)
+
+    if not has_local_packages and not has_shared_bridge:
         raise build_source_unavailable_exception(
             unavailable_source="shared",
             message=(
-                f"Requested source '{source}' requires connection to the central shared university "
-                "StudyOS server, which is not configured on this standalone local runtime."
+                f"Requested source '{source}' requires downloaded course packages or connection "
+                "to the central shared university StudyOS server."
             ),
             suggested_action=(
-                "Configure --shared-url and --shared-token (or connect both Remote and Local MCP "
-                "servers) to query shared or combined knowledge."
+                "Download shared course packages with Add to MCP, configure --shared-url and "
+                "--shared-token, or query private local knowledge with source='local'."
             ),
         )
 
+    # Prefer local installed shared course packages (Desktop-First offline-capable retrieval!)
+    target_shared_installed = False
+    if has_local_packages:
+        if course_id is not None or course_code is not None:
+            target_shared_installed = (
+                store.resolve_shared_package(course_id=course_id, course_code=course_code)
+                is not None
+            )
+        else:
+            target_shared_installed = True
+
+    if target_shared_installed or not has_shared_bridge:
+        return store.query(
+            query=query,
+            course_id=course_id,
+            course_code=course_code,
+            content_types=content_types,
+            top_k=top_k,
+            max_chars=max_chars,
+            intent=intent,
+            source_scope=source,
+            use_selected_scope=use_selected_scope,
+        )
+
+    # Fall back cleanly to Mode C central shared HTTP/MCP bridge if course isn't downloaded locally
     local_course = store.resolve_course(course_id=course_id, course_code=course_code)
     effective_code = course_code or (
         str(local_course["code"]) if local_course is not None else None
@@ -490,8 +489,8 @@ async def execute_local_runtime_retrieval(
     shared_target_cid = None if local_course is not None else course_id
 
     shared_chunks = await query_shared_from_local_bridge(
-        shared_url=shared_url,
-        shared_token=shared_token,
+        shared_url=shared_url or "",
+        shared_token=shared_token or "",
         query=query,
         course_id=shared_target_cid,
         course_code=effective_code,
@@ -519,6 +518,10 @@ async def execute_local_runtime_retrieval(
         course_code=effective_code,
         content_types=content_types,
         top_k=top_k,
+        max_chars=max_chars,
+        intent=intent,
+        source_scope="local",
+        use_selected_scope=use_selected_scope,
     )
     merged, _ = merge_retrieval_chunks(
         shared_chunks=shared_chunks,

@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     pipeline_version: str = "1.0.0"
     embedding_batch_size: int = Field(default=32, ge=1, le=256)
     embedding_max_retries: int = Field(default=3, ge=1, le=10)
+    desktop_runtime: bool = False
+    model_cache_dir: str | None = None
+    onnx_model_path: str | None = None
     reranker_enabled: bool = False
     reranker_model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 

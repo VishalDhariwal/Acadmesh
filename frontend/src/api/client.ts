@@ -620,6 +620,118 @@ async function localFetch<T>(baseUrl: string, path: string, options: RequestInit
 export const localApi = {
   probeHealth: (baseUrl: string) =>
     localFetch<import("@/types/api").LocalHealth>(baseUrl, "/health"),
+  getProfile: (baseUrl: string) =>
+    localFetch<import("@/types/api").LocalStudentProfile>(baseUrl, "/local/profile"),
+  saveProfile: (
+    baseUrl: string,
+    payload: Partial<import("@/types/api").LocalStudentProfile>,
+  ) =>
+    localFetch<import("@/types/api").LocalStudentProfile>(baseUrl, "/local/profile", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  getCatalogTree: (baseUrl: string, catalogUrl?: string) => {
+    const suffix = catalogUrl ? `?catalog_url=${encodeURIComponent(catalogUrl)}` : "";
+    return localFetch<import("@/types/api").StudyOSCatalogTree>(
+      baseUrl,
+      `/local/catalog/tree${suffix}`,
+    );
+  },
+  getCatalog: (
+    baseUrl: string,
+    params?: {
+      catalog_url?: string;
+      university_slug?: string;
+      program_code?: string;
+      branch_code?: string;
+      academic_year_label?: string;
+      semester_number?: number;
+      query?: string;
+      use_profile_defaults?: boolean;
+    },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.catalog_url) qs.set("catalog_url", params.catalog_url);
+    if (params?.university_slug) qs.set("university_slug", params.university_slug);
+    if (params?.program_code) qs.set("program_code", params.program_code);
+    if (params?.branch_code) qs.set("branch_code", params.branch_code);
+    if (params?.academic_year_label) qs.set("academic_year_label", params.academic_year_label);
+    if (params?.semester_number !== undefined) {
+      qs.set("semester_number", String(params.semester_number));
+    }
+    if (params?.query) qs.set("query", params.query);
+    if (params?.use_profile_defaults) qs.set("use_profile_defaults", "true");
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return localFetch<import("@/types/api").LocalCatalogCourseStatus[]>(
+      baseUrl,
+      `/local/catalog${suffix}`,
+    );
+  },
+  listInstalledPackages: (baseUrl: string) =>
+    localFetch<import("@/types/api").InstalledSharedPackage[]>(baseUrl, "/local/packages"),
+  importPackageFile: (baseUrl: string, file: File, selectForMcp = true) => {
+    const fd = new FormData();
+    fd.append("package_file", file);
+    fd.append("select_for_mcp", String(selectForMcp));
+    return localFetch<import("@/types/api").InstalledSharedPackage>(
+      baseUrl,
+      "/local/packages/import-file",
+      { method: "POST", body: fd },
+    );
+  },
+  listSelectedMcpCourses: (baseUrl: string) =>
+    localFetch<import("@/types/api").SelectedMCPCourse[]>(baseUrl, "/local/mcp-courses"),
+  addToMcp: (baseUrl: string, courseId: string, catalogUrl?: string) =>
+    localFetch<import("@/types/api").AddToMCPResponse>(baseUrl, "/local/mcp-courses/add", {
+      method: "POST",
+      body: JSON.stringify({ course_id: courseId, catalog_url: catalogUrl || undefined }),
+    }),
+  downloadAllSelected: (baseUrl: string, courseIds: string[], catalogUrl?: string) =>
+    localFetch<import("@/types/api").DownloadAllSelectedResponse>(
+      baseUrl,
+      "/local/mcp-courses/download-all",
+      {
+        method: "POST",
+        body: JSON.stringify({ course_ids: courseIds, catalog_url: catalogUrl || undefined }),
+      },
+    ),
+  removeFromMcp: (baseUrl: string, courseId: string, deletePackage = false) =>
+    localFetch<{ removed: boolean; package_deleted: boolean }>(
+      baseUrl,
+      `/local/mcp-courses/${courseId}?delete_package=${deletePackage}`,
+      { method: "DELETE" },
+    ),
+  getSyncStatus: (baseUrl: string) =>
+    localFetch<import("@/types/api").PackageDownloadStatus[]>(baseUrl, "/local/sync-status"),
+  checkUpdates: (baseUrl: string, catalogUrl?: string) => {
+    const suffix = catalogUrl ? `?catalog_url=${encodeURIComponent(catalogUrl)}` : "";
+    return localFetch<import("@/types/api").PackageUpdatesCheckResponse>(
+      baseUrl,
+      `/local/updates${suffix}`,
+    );
+  },
+  upgradePackage: (baseUrl: string, courseId: string, catalogUrl?: string) => {
+    const suffix = catalogUrl ? `?catalog_url=${encodeURIComponent(catalogUrl)}` : "";
+    return localFetch<import("@/types/api").AddToMCPResponse>(
+      baseUrl,
+      `/local/updates/${courseId}${suffix}`,
+      { method: "POST" },
+    );
+  },
+  upgradeAllPackages: (baseUrl: string, catalogUrl?: string) => {
+    const suffix = catalogUrl ? `?catalog_url=${encodeURIComponent(catalogUrl)}` : "";
+    return localFetch<import("@/types/api").PackageUpgradeResponse>(
+      baseUrl,
+      `/local/updates/upgrade-all${suffix}`,
+      { method: "POST" },
+    );
+  },
+  rollbackPackage: (baseUrl: string, courseId: string) =>
+    localFetch<import("@/types/api").InstalledSharedPackage>(
+      baseUrl,
+      `/local/packages/${courseId}/rollback`,
+      { method: "POST" },
+    ),
   listCourses: (baseUrl: string, params?: { query?: string; semester_number?: number }) => {
     const qs = new URLSearchParams();
     if (params?.query) qs.set("query", params.query);
@@ -628,11 +740,19 @@ export const localApi = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return localFetch<import("@/types/api").LocalCourse[]>(baseUrl, `/local/courses${suffix}`);
   },
+  listDocuments: (baseUrl: string, courseId?: string) => {
+    const suffix = courseId ? `?course_id=${encodeURIComponent(courseId)}` : "";
+    return localFetch<import("@/types/api").LocalDocumentItem[]>(
+      baseUrl,
+      `/local/documents${suffix}`,
+    );
+  },
   uploadDocument: (
     baseUrl: string,
     payload: {
       file: File;
-      course_code: string;
+      course_id?: string;
+      course_code?: string;
       course_title?: string;
       content_type?: DocumentContentType;
       title?: string;
@@ -640,7 +760,8 @@ export const localApi = {
   ) => {
     const fd = new FormData();
     fd.append("file", payload.file);
-    fd.append("course_code", payload.course_code);
+    if (payload.course_id) fd.append("course_id", payload.course_id);
+    if (payload.course_code) fd.append("course_code", payload.course_code);
     if (payload.course_title) fd.append("course_title", payload.course_title);
     if (payload.content_type) fd.append("content_type", payload.content_type);
     if (payload.title) fd.append("title", payload.title);
@@ -649,14 +770,20 @@ export const localApi = {
       body: fd,
     });
   },
+  listNotes: (baseUrl: string, courseId?: string) => {
+    const suffix = courseId ? `?course_id=${encodeURIComponent(courseId)}` : "";
+    return localFetch<import("@/types/api").LocalNoteItem[]>(baseUrl, `/local/notes${suffix}`);
+  },
   createNote: (
     baseUrl: string,
-    payload: { course_code: string; title: string; content_md: string },
+    payload: { course_id?: string; course_code?: string; title: string; content_md: string },
   ) =>
     localFetch<import("@/types/api").LocalNoteItem>(baseUrl, "/local/notes", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  deleteNote: (baseUrl: string, noteId: string) =>
+    localFetch<{ deleted: boolean }>(baseUrl, `/local/notes/${noteId}`, { method: "DELETE" }),
   queryLocal: (
     baseUrl: string,
     payload: {
@@ -671,4 +798,50 @@ export const localApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  contributorExportPackage: (
+    baseUrl: string,
+    payload: {
+      files: File[];
+      university_slug: string;
+      university_name: string;
+      program_code: string;
+      program_name: string;
+      branch_code?: string;
+      branch_name?: string;
+      academic_year_label: string;
+      semester_number: number;
+      course_code: string;
+      course_title: string;
+      course_version_label?: string;
+      package_mode?: "processed" | "full";
+      vector_encoding?: "float16" | "float32";
+      contributor_name?: string;
+      self_check_query?: string;
+    },
+  ) => {
+    const fd = new FormData();
+    payload.files.forEach((f) => fd.append("files", f));
+    fd.append("university_slug", payload.university_slug);
+    fd.append("university_name", payload.university_name);
+    fd.append("program_code", payload.program_code);
+    fd.append("program_name", payload.program_name);
+    if (payload.branch_code) fd.append("branch_code", payload.branch_code);
+    if (payload.branch_name) fd.append("branch_name", payload.branch_name);
+    fd.append("academic_year_label", payload.academic_year_label);
+    fd.append("semester_number", String(payload.semester_number));
+    fd.append("course_code", payload.course_code);
+    fd.append("course_title", payload.course_title);
+    if (payload.course_version_label) {
+      fd.append("course_version_label", payload.course_version_label);
+    }
+    if (payload.package_mode) fd.append("package_mode", payload.package_mode);
+    if (payload.vector_encoding) fd.append("vector_encoding", payload.vector_encoding);
+    if (payload.contributor_name) fd.append("contributor_name", payload.contributor_name);
+    if (payload.self_check_query) fd.append("self_check_query", payload.self_check_query);
+    return localFetch<import("@/types/api").ContributorExportResult>(
+      baseUrl,
+      "/local/contributor/export-package",
+      { method: "POST", body: fd },
+    );
+  },
 };
